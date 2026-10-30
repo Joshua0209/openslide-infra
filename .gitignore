@@ -1,0 +1,20 @@
+node_modules/
+slides/
+.source-checkouts/
+dist/
+/deck-sources.json
+deck-sources.local.json
+tsconfig.sources.json
+.migration/
+.slides-*/
+.deck-sources-*
+.tsconfig-sources-*
+*.log
+.DS_Store
+
+# Local assets and themes are not included in the public fork.
+/assets/
+/design-system/
+/themes/
+/css/
+/components/

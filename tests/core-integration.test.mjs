@@ -1,0 +1,288 @@
+import assert from 'node:assert/strict';
+import { lstat, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout } from 'node:timers/promises';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createViteConfig } from '@open-slide/core/vite';
+
+const hostInstallation = fileURLToPath(new URL('../', import.meta.url));
+const coreRequire = createRequire(import.meta.resolve('@open-slide/core/vite'));
+const { build, createServer } = await import(pathToFileURL(coreRequire.resolve('vite')).href);
+const { parse } = coreRequire('@babel/parser');
+const { traverseFast } = coreRequire('@babel/types');
+const SOURCE = `import logo from '@assets/only-external.svg';
+const Artwork = ({ src }: { src: string }) => <svg><image href={src} /></svg>;
+const Page = () => <div><h1>External fixture</h1><Artwork src={logo} /></div>;
+export const notes = ['Before editing'];
+export const meta = { title: 'External fixture' };
+export default [Page];
+`;
+
+async function writeJson(file, value) {
+  await writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+async function prepareFiles(root, { sourceMode = 'local' } = {}) {
+  const host = path.join(root, 'host');
+  const source = path.join(root, 'source');
+  const deck = path.join(source, 'slides/external');
+  await mkdir(path.join(deck, 'assets'), { recursive: true });
+  await mkdir(path.join(host, 'node_modules/@open-slide'), { recursive: true });
+  await mkdir(path.join(host, 'assets'), { recursive: true });
+  await mkdir(path.join(host, 'themes'), { recursive: true });
+  await writeJson(path.join(host, 'package.json'), { private: true, type: 'module' });
+  for (const name of ['react', 'react-dom', 'react-router-dom', '@open-slide/core']) {
+    await symlink(path.join(hostInstallation, 'node_modules', name), path.join(host, 'node_modules', name), 'dir');
+  }
+  await writeFile(path.join(host, 'assets/only-external.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>');
+  const entry = path.join(deck, 'index.tsx');
+  await writeFile(entry, SOURCE);
+  await writeJson(path.join(host, 'deck-sources.json'), {
+    version: 1,
+    sources: { fixture: { origin: null, revision: '1'.repeat(40), contentRoot: 'slides' } },
+    decks: [{ id: 'external', source: 'fixture', directory: 'slides/external' }],
+    folders: { folders: [], assignments: {} },
+  });
+  await writeJson(path.join(host, 'deck-sources.local.json'), { checkouts: { fixture: source } });
+  const registryUrl = pathToFileURL(path.join(hostInstallation, 'lib/source-registry.mjs')).href;
+  await writeFile(path.join(host, 'open-slide.sources.mjs'), `import { loadRegistry } from ${JSON.stringify(registryUrl)};\nexport default await loadRegistry(${JSON.stringify(host)}, { mode: ${JSON.stringify(sourceMode)} });\n`);
+  const { loadRegistry } = await import(registryUrl);
+  const registry = await loadRegistry(host);
+  if (sourceMode === 'staged') {
+    const { stageRegisteredDecks } = await import('../lib/sources/staging.mjs');
+    await stageRegisteredDecks(host, registry);
+  } else {
+    await registry.mount();
+  }
+  return { host, source, deck, entry };
+}
+
+async function fixture(t) {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'openslide-runtime-')));
+  let server;
+  t.after(async () => {
+    await server?.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const files = await prepareFiles(root);
+  const config = await createViteConfig({ userCwd: files.host, config: { slidesDir: 'slides' }, mode: 'serve' });
+  server = await createServer({
+    ...config,
+    cacheDir: path.join(files.host, 'node_modules/.vite'),
+    logLevel: 'error',
+    server: { ...config.server, host: '127.0.0.1', port: 0, strictPort: true },
+  });
+  await server.listen();
+  const initialPort = server.httpServer.address().port;
+  return {
+    ...files,
+    root,
+    loadRegistryModule: () => server.ssrLoadModule('virtual:open-slide/slides'),
+    get url() {
+      const address = server.httpServer?.address();
+      return `http://127.0.0.1:${address?.port ?? initialPort}`;
+    },
+  };
+}
+
+function noteValues(source) {
+  const ast = parse(source, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
+  const declaration = ast.program.body.find((node) => node.type === 'ExportNamedDeclaration'
+    && node.declaration?.type === 'VariableDeclaration'
+    && node.declaration.declarations.some((item) => item.id.name === 'notes'));
+  return declaration.declaration.declarations.find((item) => item.id.name === 'notes').init.elements.map((item) => item.value);
+}
+
+function headingElement(source) {
+  const ast = parse(source, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
+  let heading;
+  traverseFast(ast, (node) => {
+    if (!heading && node.type === 'JSXElement' && node.openingElement.name.name === 'h1') heading = node;
+  });
+  return heading;
+}
+
+function headingText(source) {
+  return headingElement(source).children.map((node) =>
+    node.type === 'JSXText' ? node.value : node.expression?.type === 'StringLiteral' ? node.expression.value : '',
+  ).join('');
+}
+
+async function mutate(url, pathname, method, body) {
+  return fetch(`${url}${pathname}`, {
+    method,
+    headers: { 'content-type': 'application/json', origin: url },
+    body: JSON.stringify(body),
+  });
+}
+
+async function waitForStatus(f, pathname, expectedStatus) {
+  const deadline = Date.now() + 10_000;
+  let lastResult;
+  while (Date.now() < deadline) {
+    try {
+      const response = await fetch(`${f.url}${pathname}`);
+      lastResult = response.status;
+      await response.arrayBuffer();
+      if (response.status === expectedStatus) return;
+    } catch (error) {
+      lastResult = error.message;
+    }
+    await setTimeout(30);
+  }
+  assert.fail(`Expected HTTP ${expectedStatus} for ${pathname}; last result: ${lastResult}`);
+}
+
+test('production loading dispatches staged entries by their registered deck IDs', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'openslide-build-')));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const f = await prepareFiles(root, { sourceMode: 'staged' });
+  const entry = path.join(f.host, 'staged-loader.mjs');
+  await writeFile(entry, "export { slideIds, loadSlide } from 'virtual:open-slide/slides';\n");
+  const config = await createViteConfig({ userCwd: f.host, config: { slidesDir: 'slides' }, mode: 'build' });
+  const output = path.join(f.host, 'compiled');
+  await build({
+    ...config,
+    cacheDir: path.join(f.host, 'node_modules/.vite'),
+    logLevel: 'error',
+    build: {
+      ...config.build,
+      ssr: entry,
+      outDir: output,
+      emptyOutDir: true,
+      minify: false,
+      rolldownOptions: { output: { entryFileNames: 'loader.mjs', chunkFileNames: '[name]-[hash].mjs' } },
+    },
+  });
+  const module = await import(pathToFileURL(path.join(output, 'loader.mjs')).href);
+  assert.deepEqual(module.slideIds, ['external']);
+  assert.equal((await module.loadSlide('external')).meta.title, 'External fixture');
+  await assert.rejects(module.loadSlide('unregistered'), /Slide not found: unregistered/);
+});
+
+test('a global asset used by an external SVG helper is attributed and not unused', async (t) => {
+  const f = await fixture(t);
+  const usages = await fetch(`${f.url}/__assets/@global/only-external.svg/usages`).then((response) => response.json());
+  assert.deepEqual(usages.usages, [{ slideId: 'external', count: 1 }]);
+  assert.equal(usages.totalCount, 1);
+  const listing = await fetch(`${f.url}/__assets/@global`).then((response) => response.json());
+  assert.equal(listing.assets.find((asset) => asset.name === 'only-external.svg').unused, false);
+});
+
+test('presenter-note edits persist in the owning entry, not an authored host copy', async (t) => {
+  const f = await fixture(t);
+  const response = await mutate(f.url, '/__notes', 'PUT', { slideId: 'external', index: 0, text: 'After editing' });
+  assert.equal(response.status, 200, await response.text());
+  assert.deepEqual(noteValues(await readFile(f.entry, 'utf8')), ['After editing']);
+  assert.equal((await lstat(path.join(f.host, 'slides/external'))).isSymbolicLink(), true);
+});
+
+test('inspector text edits mutate the canonical owning JSX entry', async (t) => {
+  const f = await fixture(t);
+  const heading = headingElement(await readFile(f.entry, 'utf8'));
+  const location = heading.openingElement.loc.start;
+  const response = await mutate(f.url, '/__edit', 'POST', {
+    slideId: 'external', line: location.line, column: location.column,
+    ops: [{ kind: 'set-text', value: 'Edited external heading' }],
+  });
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(headingText(await readFile(f.entry, 'utf8')), 'Edited external heading');
+  assert.equal((await lstat(path.join(f.host, 'slides/external'))).isSymbolicLink(), true);
+});
+
+test('deck-local uploads and renames persist only in their owning source', async (t) => {
+  const f = await fixture(t);
+  const original = path.join(f.deck, 'assets/uploaded.svg');
+  const renamed = path.join(f.deck, 'assets/renamed.svg');
+  const artwork = '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="8"/>';
+  const uploaded = await fetch(`${f.url}/__assets/external/uploaded.svg`, {
+    method: 'POST', headers: { origin: f.url }, body: artwork,
+  });
+  assert.equal(uploaded.status, 200, await uploaded.text());
+  const response = await mutate(f.url, '/__assets/external/uploaded.svg', 'PATCH', { name: 'renamed.svg' });
+  assert.equal(response.status, 200, await response.text());
+  assert.equal(await readFile(renamed, 'utf8'), artwork);
+  await assert.rejects(readFile(original), { code: 'ENOENT' });
+  assert.equal(await fetch(`${f.url}/__assets/external/renamed.svg`).then((result) => result.text()), artwork);
+});
+
+test('post-registration asset symlinks cannot write outside their deck', async (t) => {
+  const f = await fixture(t);
+  const unrelated = path.join(f.root, 'unrelated.svg');
+  await writeFile(unrelated, 'Unrelated source content');
+  await symlink(unrelated, path.join(f.deck, 'assets/escape.svg'));
+  const response = await fetch(`${f.url}/__assets/external/escape.svg?overwrite=1`, {
+    method: 'POST', headers: { origin: f.url }, body: 'Unexpected overwrite',
+  });
+  assert.ok(response.status >= 400 && response.status < 600, 'Unsafe asset uploads must be rejected');
+  assert.equal(await readFile(unrelated, 'utf8'), 'Unrelated source content');
+  const served = await fetch(`${f.url}/@fs${unrelated}`);
+  assert.equal(served.status, 403);
+  assert.equal((await served.text()).includes('Unrelated source content'), false);
+});
+
+test('ambiguous deletion is rejected and unregistering retains source files', async (t) => {
+  const f = await fixture(t);
+  const before = await readFile(f.entry);
+  const ambiguous = await fetch(`${f.url}/__slides/external`, { method: 'DELETE', headers: { origin: f.url } });
+  assert.equal(ambiguous.status, 400);
+  assert.deepEqual(await readFile(f.entry), before);
+  const removed = await fetch(`${f.url}/__slides/external?mode=unregister`, { method: 'DELETE', headers: { origin: f.url } });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(await readFile(f.entry), before);
+  const manifest = JSON.parse(await readFile(path.join(f.host, 'deck-sources.json'), 'utf8'));
+  assert.equal(manifest.decks.some((deck) => deck.id === 'external'), false);
+});
+
+test('successive inventory changes expose new decks while unregistering preserves their content', async (t) => {
+  const f = await fixture(t);
+  const original = await readFile(f.entry);
+  const response = await mutate(f.url, '/__slides/external/duplicate', 'POST', { newId: 'external-copy', source: 'fixture' });
+  assert.equal(response.status, 200, await response.text());
+  const copiedEntry = await realpath(path.join(f.source, 'slides/external-copy/index.tsx'));
+  await waitForStatus(f, `/@fs${copiedEntry}`, 200);
+  assert.deepEqual(await readFile(f.entry), original);
+  const usages = await fetch(`${f.url}/__assets/@global/only-external.svg/usages`).then((result) => result.json());
+  assert.deepEqual(new Set(usages.usages.map((usage) => usage.slideId)), new Set(['external', 'external-copy']));
+  const beforeRemoval = await readFile(copiedEntry);
+  const removed = await fetch(`${f.url}/__slides/external-copy?mode=unregister`, { method: 'DELETE', headers: { origin: f.url } });
+  assert.equal(removed.status, 200);
+  assert.equal((await fetch(`${f.url}/__assets/external-copy`)).status, 400);
+  const repeated = await fetch(`${f.url}/__slides/external-copy?mode=unregister`, { method: 'DELETE', headers: { origin: f.url } });
+  assert.equal(repeated.status, 404);
+  assert.deepEqual(await readFile(copiedEntry), beforeRemoval);
+  assert.equal((await fetch(`${f.url}/@fs${f.entry}`)).status, 200);
+  const next = await mutate(f.url, '/__slides/external/duplicate', 'POST', { newId: 'external-next', source: 'fixture' });
+  assert.equal(next.status, 200, await next.text());
+  const nextEntry = await realpath(path.join(f.source, 'slides/external-next/index.tsx'));
+  await waitForStatus(f, `/@fs${nextEntry}`, 200);
+});
+
+test('newly created decks have sortable metadata and remain editable and duplicable', async (t) => {
+  const f = await fixture(t);
+  const { loadRegistry } = await import('../lib/source-registry.mjs');
+  const sourceRegistry = await loadRegistry(f.host);
+  const beforeCreation = Date.now();
+  const created = await sourceRegistry.create({ id: 'created-deck', source: 'fixture', title: 'New "quoted" <deck>' });
+  await waitForStatus(f, '/__assets/created-deck', 200);
+  await waitForStatus(f, `/@fs${created.entry}`, 200);
+
+  const module = await f.loadRegistryModule();
+  assert.ok(module.slideCreatedAt['created-deck'] >= beforeCreation);
+  assert.ok(module.slideCreatedAt['created-deck'] <= Date.now());
+  const location = headingElement(await readFile(created.entry, 'utf8')).openingElement.loc.start;
+  const edited = await mutate(f.url, '/__edit', 'POST', {
+    slideId: 'created-deck', line: location.line, column: location.column,
+    ops: [{ kind: 'set-text', value: 'Edited created deck' }],
+  });
+  assert.equal(edited.status, 200, await edited.text());
+  assert.equal(headingText(await readFile(created.entry, 'utf8')), 'Edited created deck');
+  const original = await readFile(created.entry);
+  const duplicated = await mutate(f.url, '/__slides/created-deck/duplicate', 'POST', { newId: 'created-copy', source: 'fixture' });
+  assert.equal(duplicated.status, 200, await duplicated.text());
+  assert.deepEqual(await readFile(created.entry), original);
+  assert.equal((await lstat(path.join(f.source, 'slides/created-copy/index.tsx'))).isFile(), true);
+});

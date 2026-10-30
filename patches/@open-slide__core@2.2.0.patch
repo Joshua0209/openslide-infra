@@ -1,0 +1,1516 @@
+diff --git a/dist/config-Ces2X_3T.js b/dist/config-Ces2X_3T.js
+index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e3756518689986bc8a 100644
+--- a/dist/config-Ces2X_3T.js
++++ b/dist/config-Ces2X_3T.js
+@@ -1,8 +1,9 @@
+ import { n as defaultDesign } from "./design-Cpqx7SJs.js";
+ import { C as reorderDefaultExportPagesInSource, D as updateMetaTitleInSource, E as rmSlideDir, O as validateSlideName, S as removePageFromDefaultExportInSource, T as resolveSlideEntry, _ as SLIDE_ID_RE, a as readBody, b as duplicateSlideDir, c as FOLDER_ID_RE, d as readManifest, f as validateIcon, g as shortId, h as writeManifest, i as makeContext, k as validateMutationRequest, l as foldersManifestPath, m as validateReorder, n as registerUpdateRoutes, o as readSlideSource, p as validateName, r as json, s as resolveSlideEntryPath, u as newFolderId, v as duplicateNotesElementInSource, w as reorderNotesArrayInSource, x as removeNotesElementInSource, y as duplicatePageInDefaultExportInSource } from "./update-CPBitJQq.js";
++import { registerSourceRegistry, sourceRegistryFor } from "./update-CPBitJQq.js";
+ import { createRequire } from "node:module";
+ import path from "node:path";
+-import { fileURLToPath } from "node:url";
++import { fileURLToPath, pathToFileURL } from "node:url";
+ import { existsSync, readFileSync, rmSync } from "node:fs";
+ import fs from "node:fs/promises";
+ import { parse } from "@babel/parser";
+@@ -13,6 +14,11 @@ import * as t from "@babel/types";
+ import { isJSXElement, isJSXFragment } from "@babel/types";
+ import fg from "fast-glob";
+ import { loadConfigFromFile, normalizePath } from "vite";
++function reportSourceError(server, error) {
++	const message = error instanceof Error ? error.message : String(error);
++	server.config.logger.error(`Source registry: ${message}`);
++	server.ws.send({ type: "error", err: { message, stack: error instanceof Error ? error.stack ?? "" : "" } });
++}
+ //#region src/editing/babel-walk.ts
+ const SKIP_KEYS = /* @__PURE__ */ new Set([
+ 	"loc",
+@@ -26,21 +32,21 @@ const SKIP_KEYS = /* @__PURE__ */ new Set([
+ ]);
+ function walk(ast, visit, accept) {
+ 	let stopped = false;
+-	const recurse = (node) => {
++	const recurse = (node, parent = null, grandparent = null) => {
+ 		if (stopped || !node || typeof node !== "object") return;
+ 		if (Array.isArray(node)) {
+-			for (const c of node) recurse(c);
++			for (const c of node) recurse(c, parent, grandparent);
+ 			return;
+ 		}
+ 		const n = node;
+ 		if (typeof n.type !== "string") return;
+-		if (accept(n) && visit(n) === "stop") {
++		if (accept(n) && visit(n, parent, grandparent) === "stop") {
+ 			stopped = true;
+ 			return;
+ 		}
+ 		for (const key of Object.keys(n)) {
+ 			if (SKIP_KEYS.has(key)) continue;
+-			recurse(n[key]);
++			recurse(n[key], n, parent);
+ 		}
+ 	};
+ 	recurse(ast);
+@@ -1137,7 +1143,11 @@ function findAssetUsages(source, assetPath) {
+ 	if (!ast) return 0;
+ 	const target = findImports$1(ast).find((imp) => imp.source === assetPath && imp.defaultIdent);
+ 	if (!target?.defaultIdent) return 0;
+-	return collectImgSrcUses(ast, target.defaultIdent).length;
++	let count = 0;
++	walkAll(ast, (node, parent, grandparent) => {
++		if (t.isIdentifier(node) && node.name === target.defaultIdent && parent && t.isReferenced(node, parent, grandparent)) count++;
++	});
++	return count;
+ }
+ function findReferencedAssets(source, assetPaths) {
+ 	const referenced = /* @__PURE__ */ new Set();
+@@ -1146,19 +1156,16 @@ function findReferencedAssets(source, assetPaths) {
+ 	if (!ast) return referenced;
+ 	const wanted = new Set(assetPaths);
+ 	const identToPath = /* @__PURE__ */ new Map();
+-	const importLocals = /* @__PURE__ */ new Set();
+ 	for (const imp of findImports$1(ast)) {
+ 		if (!imp.defaultIdent) continue;
+ 		if (!wanted.has(imp.source)) continue;
+ 		identToPath.set(imp.defaultIdent, imp.source);
+-		for (const spec of imp.node.specifiers) if (t.isImportDefaultSpecifier(spec) && spec.local.name === imp.defaultIdent) importLocals.add(spec.local);
+ 	}
+ 	if (identToPath.size === 0) return referenced;
+-	walkAll(ast, (n) => {
+-		if (!t.isIdentifier(n)) return;
++	walkAll(ast, (n, parent, grandparent) => {
++		if (!t.isIdentifier(n) || !parent || !t.isReferenced(n, parent, grandparent)) return;
+ 		const p = identToPath.get(n.name);
+ 		if (!p) return;
+-		if (importLocals.has(n)) return;
+ 		referenced.add(p);
+ 	});
+ 	return referenced;
+@@ -1265,10 +1272,14 @@ function resolveAssetsDir(slidesRoot, slideId) {
+ 	return path.join(slideDir, "assets");
+ }
+ function resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope) {
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) return registry.assetsDir(scope);
+ 	if (scope === "@global") return globalAssetsRoot;
+ 	return resolveAssetsDir(slidesRoot, scope);
+ }
+ function resolveScopedAssetFile(slidesRoot, globalAssetsRoot, scope, filename) {
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) return validateAssetName(filename) ? registry.assetFile(scope, filename) : null;
+ 	const assetsDir = resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope);
+ 	if (!assetsDir) return null;
+ 	if (!validateAssetName(filename)) return null;
+@@ -1293,7 +1304,8 @@ function registerAssetRoutes(server, ctx) {
+ 				const isGlobal = scope === GLOBAL_SCOPE;
+ 				const assetPath = isGlobal ? `@assets/${filename}` : `./assets/${filename}`;
+ 				let slideIds;
+-				if (isGlobal) try {
++				if (isGlobal && ctx.sources) slideIds = ctx.sources.list().map((deck) => deck.id);
++				else if (isGlobal) try {
+ 					slideIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
+ 				} catch {
+ 					slideIds = [];
+@@ -1341,7 +1353,9 @@ function registerAssetRoutes(server, ctx) {
+ 				const assets = [];
+ 				for (const name of entries) {
+ 					if (!validateAssetName(name)) continue;
+-					const stat = await fs.stat(path.join(scopedDir, name));
++					const assetFile = resolveScopedAssetFile(ctx.slidesRoot, ctx.globalAssetsRoot, slideId, name);
++					if (!assetFile) continue;
++					const stat = await fs.stat(assetFile);
+ 					if (!stat.isFile()) continue;
+ 					assets.push({
+ 						name,
+@@ -1357,7 +1371,8 @@ function registerAssetRoutes(server, ctx) {
+ 				if (assets.length > 0) {
+ 					const isGlobal = slideId === GLOBAL_SCOPE;
+ 					let scanIds;
+-					if (isGlobal) try {
++					if (isGlobal && ctx.sources) scanIds = ctx.sources.list().map((deck) => deck.id);
++					else if (isGlobal) try {
+ 						scanIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
+ 					} catch {
+ 						scanIds = [];
+@@ -2190,13 +2205,13 @@ function registerSlideRoutes(server, ctx) {
+ 				if (!SLIDE_ID_RE.test(slideId)) return json(res, 400, { error: "invalid slideId" });
+ 				const body = await readBody(req);
+ 				if (body.newId !== void 0 && typeof body.newId !== "string") return json(res, 400, { error: "invalid newId" });
+-				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId);
++				if (body.source !== void 0 && typeof body.source !== "string") return json(res, 400, { error: "invalid destination source" });
++				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId, body.source);
+ 				if (!duplicated.ok) return json(res, duplicated.status, { error: duplicated.error });
+ 				const manifest = await readManifest(ctx.manifestPath);
+ 				const folderId = manifest.assignments[slideId];
+ 				if (folderId) {
+-					manifest.assignments[duplicated.slideId] = folderId;
+-					await writeManifest(ctx.manifestPath, manifest);
++					await writeManifest(ctx.manifestPath, { ...manifest, assignments: { ...manifest.assignments, [duplicated.slideId]: folderId } });
+ 				}
+ 				return json(res, 200, {
+ 					ok: true,
+@@ -2234,6 +2249,14 @@ function registerSlideRoutes(server, ctx) {
+ 			if (method === "DELETE") {
+ 				const requestCheck = validateMutationRequest(req);
+ 				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
++				if (ctx.sources) {
++					const mode = url.searchParams.get("mode");
++					if (!ctx.sources.deck(slideId)) return json(res, 404, { error: "slide not registered" });
++					if (mode === "unregister") await ctx.sources.unregister(slideId);
++					else if (mode === "delete-content") await ctx.sources.deleteContent(slideId);
++					else return json(res, 400, { error: "Choose unregister or delete-content explicitly" });
++					return json(res, 200, { ok: true, removed: mode });
++				}
+ 				if (!await rmSlideDir(ctx.slidesRoot, slideId)) return json(res, 404, { error: "slide not found" });
+ 				const manifest = await readManifest(ctx.manifestPath);
+ 				delete manifest.assignments[slideId];
+@@ -2308,11 +2331,23 @@ function registerWatchers(server, ctx) {
+ 			});
+ 			return;
+ 		}
+-		if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
+-		const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
+-		if (parts.length < 3 || parts[1] !== "assets") return;
+-		const slideId = parts[0];
+-		if (!SLIDE_ID_RE.test(slideId)) return;
++		let slideId;
++		if (ctx.sources) {
++			try {
++				slideId = ctx.sources.idForPath(p);
++				const deck = slideId ? ctx.sources.deck(slideId) : null;
++				if (!deck || ![path.join(deck.root, "assets"), path.join(deck.mountPath, "assets")].some((root) => p.startsWith(root + path.sep))) return;
++			} catch (error) {
++				reportSourceError(server, error);
++				return;
++			}
++		} else {
++			if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
++			const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
++			if (parts.length < 3 || parts[1] !== "assets") return;
++			slideId = parts[0];
++			if (!SLIDE_ID_RE.test(slideId)) return;
++		}
+ 		server.ws.send({
+ 			type: "custom",
+ 			event: "open-slide:assets-changed",
+@@ -2390,7 +2425,17 @@ function currentPlugin(opts) {
+ 					const pageIndex = Math.max(0, Math.min(totalPages - 1, rawIndex));
+ 					const slideTitle = typeof raw.slideTitle === "string" ? raw.slideTitle : raw.slideId;
+ 					const view = raw.view === "assets" ? "assets" : "slides";
+-					const pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
++					const registry = sourceRegistryFor(path.resolve(userCwd, slidesDir));
++					let pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
++					if (registry) {
++						try {
++							pagePath = registry.entry(raw.slideId);
++						} catch (error) {
++							reportSourceError(server, error);
++							return;
++						}
++					}
++					if (!pagePath) return;
+ 					if (cached?.slideId !== raw.slideId || cached?.pageIndex !== pageIndex) next.selection = null;
+ 					next.slideId = raw.slideId;
+ 					next.pageIndex = pageIndex;
+@@ -2840,7 +2885,8 @@ function locTagsPlugin(opts) {
+ 		apply: "serve",
+ 		enforce: "pre",
+ 		transform(code, id) {
+-			if (!isSlideSourceFile(id, slidesRoot)) return null;
++			const registry = sourceRegistryFor(slidesRoot);
++			if (registry ? !id.split(/[?#]/)[0].endsWith(".tsx") || !registry.idForPath(id) : !isSlideSourceFile(id, slidesRoot)) return null;
+ 			const next = injectLocTags(code);
+ 			if (next === null) return null;
+ 			return {
+@@ -3017,6 +3063,8 @@ function resolved$1(id) {
+ }
+ async function findSlides(userCwd, slidesDir) {
+ 	const abs = path.resolve(userCwd, slidesDir);
++	const registry = sourceRegistryFor(abs);
++	if (registry) return registry.list().map((deck) => registry.entry(deck.id));
+ 	if (!existsSync(abs)) return [];
+ 	return (await fg("*/index.{tsx,jsx,ts,js}", {
+ 		cwd: abs,
+@@ -3025,6 +3073,12 @@ async function findSlides(userCwd, slidesDir) {
+ 	})).sort();
+ }
+ function toId(absFile, slidesRoot) {
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) {
++		const id = registry.idForPath(absFile);
++		if (typeof id !== "string" || !SLIDE_ID_RE.test(id)) throw new Error(`Registered entry has no valid logical deck ID: ${absFile}`);
++		return id;
++	}
+ 	return path.relative(slidesRoot, absFile).split(path.sep)[0];
+ }
+ const META_THEME_RE = /(?:^|[\s,{])theme\s*:\s*['"]([^'"]+)['"]/;
+@@ -3139,7 +3193,18 @@ function openSlidePlugin(opts) {
+ 	const slidesRoot = path.resolve(userCwd, slidesDir);
+ 	const manifestPath = foldersManifestPath(slidesRoot);
+ 	let isDev = false;
+-	const slideIdForEntry = (p) => {
++	let serverQueues = new Map();
++	const slideIdForEntry = (p, server) => {
++		const registry = sourceRegistryFor(slidesRoot);
++		if (registry) {
++			if (!/^index\.(tsx|jsx|ts|js)$/.test(path.basename(p))) return null;
++			try {
++				return registry.idForPath(p);
++			} catch (error) {
++				reportSourceError(server, error);
++				return null;
++			}
++		}
+ 		const rel = path.relative(slidesRoot, p);
+ 		if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+ 		const parts = rel.split(path.sep);
+@@ -3147,28 +3212,12 @@ function openSlidePlugin(opts) {
+ 		if (!/^index\.(tsx|jsx|ts|js)$/.test(parts[1])) return null;
+ 		return parts[0];
+ 	};
+-	let slideChangeTimer = null;
+-	const pendingSlideChanges = /* @__PURE__ */ new Set();
+-	const queueSlideChanged = (server, id) => {
+-		pendingSlideChanges.add(id);
+-		if (slideChangeTimer) clearTimeout(slideChangeTimer);
+-		slideChangeTimer = setTimeout(() => {
+-			slideChangeTimer = null;
+-			const mod = server.moduleGraph.getModuleById(resolved$1(SLIDES_VMOD));
+-			if (mod) server.moduleGraph.invalidateModule(mod);
+-			const slideIds = Array.from(pendingSlideChanges);
+-			pendingSlideChanges.clear();
+-			server.ws.send({
+-				type: "custom",
+-				event: "open-slide:slide-changed",
+-				data: { slideIds }
+-			});
+-		}, 100);
+-	};
+ 	return {
+ 		name: "open-slide",
+ 		config(_c, env) {
+ 			isDev = env.command === "serve";
++			const registry = sourceRegistryFor(slidesRoot);
++			if (registry) return { server: { fs: { allow: registry.allowedRoots() } } };
+ 		},
+ 		resolveId(id) {
+ 			if (id === SLIDES_VMOD) return resolved$1(SLIDES_VMOD);
+@@ -3200,6 +3249,7 @@ function openSlidePlugin(opts) {
+ 				const resolvedConfig = {
+ 					...config,
+ 					build: buildResolved,
++					sourceAware: sourceRegistryFor(slidesRoot) !== null,
+ 					version: coreVersion
+ 				};
+ 				return `export default ${JSON.stringify(resolvedConfig)};\n`;
+@@ -3211,17 +3261,42 @@ function openSlidePlugin(opts) {
+ 			return null;
+ 		},
+ 		handleHotUpdate(ctx) {
+-			const slideId = slideIdForEntry(ctx.file);
++			const queue = serverQueues.get(ctx.server.httpServer ?? ctx.server);
++			if (!queue) return [];
++			const slideId = slideIdForEntry(ctx.file, ctx.server);
+ 			if (!slideId) return;
+ 			if (hasRecentWrite(ctx.file)) return [];
+-			queueSlideChanged(ctx.server, slideId);
++			queue(slideId);
+ 			return [];
+ 		},
+ 		configureServer(server) {
+-			const isSlideEntry = (p) => slideIdForEntry(p) !== null;
++			let isDisposed = false;
++			const serverKey = server.httpServer ?? server;
++			let slideChangeTimer = null;
++			const pendingSlideChanges = /* @__PURE__ */ new Set();
++			const queueSlideChanged = (id) => {
++				if (isDisposed) return;
++				pendingSlideChanges.add(id);
++				clearTimeout(slideChangeTimer);
++				slideChangeTimer = setTimeout(() => {
++					slideChangeTimer = null;
++					const mod = server.moduleGraph.getModuleById(resolved$1(SLIDES_VMOD));
++					if (mod) server.moduleGraph.invalidateModule(mod);
++					const slideIds = Array.from(pendingSlideChanges);
++					pendingSlideChanges.clear();
++					server.ws.send({
++						type: "custom",
++						event: "open-slide:slide-changed",
++						data: { slideIds }
++					});
++				}, 100);
++			};
++			const isSlideEntry = (p) => slideIdForEntry(p, server) !== null;
+ 			let reloadTimer = null;
++			let refreshTimer = null;
+ 			const reload = () => {
+-				if (reloadTimer) clearTimeout(reloadTimer);
++				if (isDisposed) return;
++				clearTimeout(reloadTimer);
+ 				reloadTimer = setTimeout(() => {
+ 					reloadTimer = null;
+ 					const mod = server.moduleGraph.getModuleById(resolved$1(SLIDES_VMOD));
+@@ -3230,15 +3305,44 @@ function openSlidePlugin(opts) {
+ 				}, 150);
+ 			};
+ 			if (existsSync(slidesRoot)) server.watcher.add(slidesRoot);
++			const registry = sourceRegistryFor(slidesRoot);
++			let registeredRoots = registry ? JSON.stringify(registry.list().map((deck) => [deck.id, deck.root])) : null;
++			if (registry) {
++				server.watcher.add(registry.allowedRoots());
++				const registryFiles = [path.join(userCwd, "deck-sources.json"), path.join(userCwd, "deck-sources.local.json")];
++				server.watcher.add(registryFiles);
++				server.watcher.on("change", (file) => {
++					if (!registryFiles.includes(file)) return;
++					clearTimeout(refreshTimer);
++					refreshTimer = setTimeout(async () => {
++						if (isDisposed) return;
++						try {
++							await registry.reload();
++							if (isDisposed) return;
++							await registry.mount();
++							if (isDisposed) return;
++							const nextRoots = JSON.stringify(registry.list().map((deck) => [deck.id, deck.root]));
++							if (registeredRoots !== nextRoots) {
++								registeredRoots = nextRoots;
++								await server.restart();
++							}
++							else server.ws.send({ type: "custom", event: "open-slide:files-changed" });
++						} catch (error) {
++							if (!isDisposed) reportSourceError(server, error);
++						}
++					}, 150);
++				});
++			}
+ 			server.watcher.on("add", (p) => {
+-				if (isSlideEntry(p)) reload();
++				if (!isDisposed && isSlideEntry(p)) reload();
+ 			});
+ 			server.watcher.on("unlink", (p) => {
+-				if (isSlideEntry(p)) reload();
++				if (!isDisposed && isSlideEntry(p)) reload();
+ 			});
+ 			let foldersTimer = null;
+ 			const invalidateFolders = () => {
+-				if (foldersTimer) clearTimeout(foldersTimer);
++				if (isDisposed) return;
++				clearTimeout(foldersTimer);
+ 				foldersTimer = setTimeout(() => {
+ 					foldersTimer = null;
+ 					const mod = server.moduleGraph.getModuleById(resolved$1(FOLDERS_VMOD));
+@@ -3255,6 +3359,18 @@ function openSlidePlugin(opts) {
+ 			server.watcher.on("unlink", (p) => {
+ 				if (p === manifestPath) invalidateFolders();
+ 			});
++			// Vite constructs the replacement server before closing the old one.
++			serverQueues = new Map([...serverQueues, [serverKey, queueSlideChanged]]);
++			const dispose = () => {
++				isDisposed = true;
++				clearTimeout(slideChangeTimer);
++				clearTimeout(reloadTimer);
++				clearTimeout(refreshTimer);
++				clearTimeout(foldersTimer);
++				pendingSlideChanges.clear();
++				serverQueues = new Map([...serverQueues].filter(([key]) => key !== serverKey));
++			};
++			server.httpServer?.once("close", dispose);
+ 		}
+ 	};
+ }
+@@ -3483,6 +3599,16 @@ function resolveRuntimeAssetRoots() {
+ 	} catch {}
+ 	return roots;
+ }
++function hostDependencyAliases(userCwd) {
++	const require = createRequire(path.join(userCwd, "package.json"));
++	return ["react", "react-dom", "react-router-dom"].flatMap((name) => {
++		const root = path.dirname(require.resolve(`${name}/package.json`));
++		return [
++			{ find: new RegExp(`^${name}$`), replacement: require.resolve(name) },
++			{ find: new RegExp(`^${name}/(.+)$`), replacement: `${root}/$1` }
++		];
++	}).concat([{ find: /^@open-slide\/core$/, replacement: path.join(userCwd, "node_modules/@open-slide/core/dist/index.js") }]);
++}
+ async function createViteConfig(opts) {
+ 	const userCwd = path.resolve(opts.userCwd);
+ 	const config = opts.config ?? await loadUserConfig(userCwd);
+@@ -3492,6 +3618,12 @@ async function createViteConfig(opts) {
+ 	const slidesAbs = path.resolve(userCwd, slidesDir);
+ 	const themesAbs = path.resolve(userCwd, themesDir);
+ 	const assetsAbs = path.resolve(userCwd, assetsDir);
++	const sourcesModule = path.join(userCwd, "open-slide.sources.mjs");
++	const sources = existsSync(sourcesModule) ? (await import(pathToFileURL(sourcesModule).href)).default : null;
++	if (sources) {
++		await sources.reload();
++		registerSourceRegistry(slidesAbs, sources);
++	}
+ 	return {
+ 		base: config.base ?? "/",
+ 		root: APP_ROOT,
+@@ -3513,7 +3645,7 @@ async function createViteConfig(opts) {
+ 				userCwd,
+ 				config
+ 			}),
+-			designPlugin({ userCwd }),
++			designPlugin({ userCwd, slidesDir }),
+ 			apiPlugin({
+ 				userCwd,
+ 				slidesDir,
+@@ -3531,11 +3663,12 @@ async function createViteConfig(opts) {
+ 			serverInfoPlugin({ userCwd })
+ 		],
+ 		resolve: {
+-			alias: {
+-				"@": APP_ROOT,
+-				"@assets": assetsAbs
+-			},
+-			dedupe: ["react", "react-dom"]
++			alias: [
++				{ find: "@", replacement: APP_ROOT },
++				{ find: "@assets", replacement: assetsAbs },
++				...sources ? [{ find: "@slide-infra", replacement: userCwd }, ...hostDependencyAliases(userCwd)] : []
++			],
++			dedupe: ["react", "react-dom", "@open-slide/core", "react-router-dom"]
+ 		},
+ 		optimizeDeps: {
+ 			entries: [path.join(APP_ROOT, "main.tsx")],
+diff --git a/dist/update-CPBitJQq.js b/dist/update-CPBitJQq.js
+index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e912cb995c5 100644
+--- a/dist/update-CPBitJQq.js
++++ b/dist/update-CPBitJQq.js
+@@ -3,6 +3,15 @@ import { spawn } from "node:child_process";
+ import fs from "node:fs/promises";
+ import { parse } from "@babel/parser";
+ import { randomUUID } from "node:crypto";
++//#region source registry integration
++let sourceRegistries = new Map();
++function registerSourceRegistry(slidesRoot, registry) {
++	sourceRegistries = new Map([...sourceRegistries, [path.resolve(slidesRoot), registry]]);
++}
++function sourceRegistryFor(slidesRoot) {
++	return sourceRegistries.get(path.resolve(slidesRoot)) ?? null;
++}
++//#endregion
+ //#region src/http/request-guard.ts
+ function headerValue(req, name) {
+ 	const raw = req.headers[name.toLowerCase()];
+@@ -145,6 +154,12 @@ function readMetaTitleInSource(source) {
+ }
+ async function rmSlideDir(slidesRoot, slideId) {
+ 	if (!SLIDE_ID_RE.test(slideId)) return false;
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) {
++		if (!registry.deck(slideId)) return false;
++		await registry.deleteContent(slideId);
++		return true;
++	}
+ 	const dir = path.resolve(slidesRoot, slideId);
+ 	if (!dir.startsWith(slidesRoot + path.sep)) return false;
+ 	try {
+@@ -157,12 +172,31 @@ async function rmSlideDir(slidesRoot, slideId) {
+ 		return false;
+ 	}
+ }
+-async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
++async function duplicateSlideDir(slidesRoot, slideId, desiredId, destinationSource) {
+ 	if (!SLIDE_ID_RE.test(slideId)) return {
+ 		ok: false,
+ 		status: 400,
+ 		error: "invalid slideId"
+ 	};
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) {
++		try {
++			const deck = await registry.duplicate(slideId, {
++				newId: desiredId,
++				source: destinationSource,
++				transform(source) {
++					const title = readMetaTitleInSource(source);
++					if (title.kind === "unsupported") throw new Error("Could not update copied slide title");
++					const updated = updateMetaTitleInSource(source, `${title.kind === "found" ? title.title : slideId} (copy)`);
++					if (updated === null) throw new Error("Could not update copied slide title");
++					return updated;
++				}
++			});
++			return { ok: true, slideId: deck.id };
++		} catch (error) {
++			return { ok: false, status: 400, error: error.message };
++		}
++	}
+ 	const root = path.resolve(slidesRoot);
+ 	const srcDir = path.resolve(root, slideId);
+ 	if (!srcDir.startsWith(root + path.sep)) return {
+@@ -172,6 +206,13 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+ 	};
+ 	try {
+ 		await fs.access(path.join(srcDir, "index.tsx"));
++		const canonicalRoot = await fs.realpath(root);
++		const canonicalSource = await fs.realpath(srcDir);
++		if (!canonicalSource.startsWith(canonicalRoot + path.sep)) return {
++			ok: false,
++			status: 400,
++			error: "External decks require a registered source"
++		};
+ 	} catch {
+ 		return {
+ 			ok: false,
+@@ -241,6 +282,7 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+ 	try {
+ 		await fs.cp(srcDir, dstDir, {
+ 			recursive: true,
++			dereference: true,
+ 			errorOnExist: true,
+ 			force: false
+ 		});
+@@ -264,6 +306,8 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+ }
+ function resolveSlideEntry(slidesRoot, slideId) {
+ 	if (!SLIDE_ID_RE.test(slideId)) return null;
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) return registry.entry(slideId);
+ 	const dir = path.resolve(slidesRoot, slideId);
+ 	if (!dir.startsWith(slidesRoot + path.sep)) return null;
+ 	return path.join(dir, "index.tsx");
+@@ -614,6 +658,8 @@ function emptyManifest() {
+ 	};
+ }
+ async function readManifest(file) {
++	const registry = sourceRegistryFor(path.dirname(file));
++	if (registry && path.basename(file) === ".folders.json") return registry.folderManifest();
+ 	try {
+ 		const raw = await fs.readFile(file, "utf8");
+ 		const parsed = JSON.parse(raw);
+@@ -627,6 +673,8 @@ async function readManifest(file) {
+ 	}
+ }
+ async function writeManifest(file, manifest) {
++	const registry = sourceRegistryFor(path.dirname(file));
++	if (registry && path.basename(file) === ".folders.json") return registry.setFolderManifest(manifest);
+ 	await fs.mkdir(path.dirname(file), { recursive: true });
+ 	await fs.writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+ }
+@@ -683,6 +731,7 @@ function makeContext(opts) {
+ 		userCwd,
+ 		slidesDir,
+ 		slidesRoot,
++		sources: sourceRegistryFor(slidesRoot),
+ 		globalAssetsRoot: path.resolve(userCwd, assetsDir),
+ 		manifestPath: foldersManifestPath(slidesRoot),
+ 		coreVersion: opts.coreVersion
+@@ -903,3 +952,4 @@ function registerUpdateRoutes(server, ctx) {
+ }
+ //#endregion
+ export { reorderDefaultExportPagesInSource as C, updateMetaTitleInSource as D, rmSlideDir as E, validateSlideName as O, removePageFromDefaultExportInSource as S, resolveSlideEntry as T, SLIDE_ID_RE as _, readBody as a, duplicateSlideDir as b, FOLDER_ID_RE as c, readManifest as d, validateIcon as f, shortId as g, writeManifest as h, makeContext as i, validateMutationRequest as k, foldersManifestPath as l, validateReorder as m, registerUpdateRoutes as n, readSlideSource as o, validateName as p, json as r, resolveSlideEntryPath as s, detectPackageManager as t, newFolderId as u, duplicateNotesElementInSource as v, reorderNotesArrayInSource as w, removeNotesElementInSource as x, duplicatePageInDefaultExportInSource as y };
++export { registerSourceRegistry, sourceRegistryFor };
+diff --git a/src/app/components/player.tsx b/src/app/components/player.tsx
+index 6814ecbc5f7d8f12e9abdcdaf1019ed619f739e1..45ca433c939fb9dfe860b4518bd38d12dc23e63c 100644
+--- a/src/app/components/player.tsx
++++ b/src/app/components/player.tsx
+@@ -19,6 +19,7 @@ import { PresentProgressBar } from './present/progress-bar';
+ import { useIdle } from './present/use-idle';
+ import { usePointerNearBottom } from './present/use-pointer-near-bottom';
+ import {
++  openPresenterWindow,
+   type PresenterCommand,
+   type PresenterState,
+   usePresenterChannel,
+@@ -42,6 +43,8 @@ type Props = {
+   controls?: boolean;
+   slideId?: string;
+   onSwitchSlide?: (slideId: string) => void;
++  switchError?: Extract<PresenterCommand, { type: 'switch-error' }>;
++  onSwitchError?: () => void;
+   /**
+    * When true, the Player enters the browser Fullscreen API on mount.
+    * When false, it renders as a window-sized overlay (viewport-filling)
+@@ -61,6 +64,8 @@ export function Player({
+   controls = false,
+   slideId,
+   onSwitchSlide,
++  switchError,
++  onSwitchError,
+   fullscreen = true,
+ }: Props) {
+   const isMobile = useIsMobile();
+@@ -231,6 +236,7 @@ export function Player({
+   // hydrate immediately.
+   const presenterState = useMemo<PresenterState>(
+     () => ({
++      slideId: slideId ?? '',
+       index,
+       pageCount: pages.length,
+       blackout,
+@@ -238,7 +244,7 @@ export function Player({
+       stepIndex: stepAggregate.revealed,
+       stepCount: stepAggregate.stepCount,
+     }),
+-    [index, pages.length, blackout, startedAt, stepAggregate],
++    [slideId, index, pages.length, blackout, startedAt, stepAggregate],
+   );
+   const presenterStateRef = useRef(presenterState);
+   presenterStateRef.current = presenterState;
+@@ -254,13 +260,16 @@ export function Player({
+       } else if (msg.type === 'request-state') {
+         send({ type: 'state', state: presenterStateRef.current });
+       } else if (msg.type === 'switch-slide') {
+-        if (msg.slideId !== slideId) onSwitchSlide?.(msg.slideId);
++        onSwitchSlide?.(msg.slideId);
++        if (msg.slideId === slideId) {
++          send({ type: 'state', state: presenterStateRef.current });
++        }
+       }
+     },
+     [goNext, goPrev, handleIndexChange, pages.length, slideId, onSwitchSlide],
+   );
+ 
+-  const channel = usePresenterChannel(slideId ?? '__none__', (msg) => {
++  const channel = usePresenterChannel('projection', (msg) => {
+     if (!controls) return;
+     handlePresenterCommand(msg, (m) => channel.send(m));
+   });
+@@ -270,6 +279,19 @@ export function Player({
+     channel.send({ type: 'state', state: presenterState });
+   }, [controls, channel, presenterState]);
+ 
++  const failedSlideId = switchError?.slideId;
++  const switchErrorMessage = switchError?.message;
++  useEffect(() => {
++    if (
++      !controls ||
++      !channel.available ||
++      failedSlideId === undefined ||
++      switchErrorMessage === undefined
++    ) return;
++    channel.send({ type: 'switch-error', slideId: failedSlideId, message: switchErrorMessage });
++    onSwitchError?.();
++  }, [controls, channel, failedSlideId, switchErrorMessage, onSwitchError]);
++
+   useEffect(() => {
+     const onKey = (e: KeyboardEvent) => {
+       if (isTypingTarget(e.target)) return;
+@@ -464,9 +486,3 @@ export function Player({
+     </div>
+   );
+ }
+-
+-export function openPresenterWindow(slideId: string) {
+-  if (typeof window === 'undefined') return;
+-  const url = `${import.meta.env.BASE_URL}s/${encodeURIComponent(slideId)}/presenter`;
+-  window.open(url, `open-slide-presenter-${slideId}`, 'popup,width=1280,height=800');
+-}
+diff --git a/src/app/components/present/use-presenter-channel.ts b/src/app/components/present/use-presenter-channel.ts
+index 2541a74d61fcf688742433c55a6ee2048598523a..264a0a175b04b7113e309e626f4898238ee55055 100644
+--- a/src/app/components/present/use-presenter-channel.ts
++++ b/src/app/components/present/use-presenter-channel.ts
+@@ -1,6 +1,7 @@
+-import { useEffect, useMemo, useRef, useState } from 'react';
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ 
+ export type PresenterState = {
++  slideId: string;
+   index: number;
+   pageCount: number;
+   blackout: 'black' | 'white' | null;
+@@ -16,51 +17,167 @@ export type PresenterCommand =
+   | { type: 'prev' }
+   | { type: 'request-state' }
+   | { type: 'toggle-blackout'; mode: 'black' | 'white' }
+-  | { type: 'switch-slide'; slideId: string };
++  | { type: 'switch-slide'; slideId: string }
++  | { type: 'switch-error'; slideId: string; message: string };
+ 
+ type Handler = (msg: PresenterCommand) => void;
++type Role = 'projection' | 'presenter';
+ 
+-const SUPPORTED = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined';
++const MESSAGE_NAMESPACE = 'open-slide:presenter';
++const PRESENTER_WINDOW_NAME_KEY = 'open-slide:presenter-window-name';
++const PRESENTER_WINDOW_NAME_PATTERN = /^open-slide-presenter-[0-9a-f]{32}$/;
++let presenterWindow: Window | null = null;
++let presenterWindowName: string | null = null;
++let canRecoverPresenterWindow = true;
+ 
+-// Channel ownership lives in the effect (not useMemo) so StrictMode's
+-// double-invoke produces a fresh channel on remount rather than leaving a
+-// closed one behind that throws on the next send().
+-export function usePresenterChannel(slideId: string, onMessage?: Handler) {
++function readPresenterWindowName(): string | null {
++  try {
++    const name = window.sessionStorage.getItem(PRESENTER_WINDOW_NAME_KEY);
++    return name && PRESENTER_WINDOW_NAME_PATTERN.test(name) ? name : null;
++  } catch (error) {
++    console.error('Failed to read presenter window name', error);
++    canRecoverPresenterWindow = false;
++    return null;
++  }
++}
++
++function rememberPresenterWindowName(name: string): void {
++  try {
++    window.sessionStorage.setItem(PRESENTER_WINDOW_NAME_KEY, name);
++  } catch (error) {
++    console.error('Failed to persist presenter window name', error);
++    canRecoverPresenterWindow = false;
++  }
++}
++
++function recoverPresenterWindow(source: MessageEventSource | null): Window | null {
++  if (!canRecoverPresenterWindow) return null;
++  const name = readPresenterWindowName();
++  if (!name || !source) return null;
++  try {
++    if (
++      'window' in source && source.window === source &&
++      'opener' in source && source.opener === window &&
++      'name' in source && source.name === name
++    ) {
++      return source as Window;
++    }
++  } catch {
++    // Cross-origin windows do not expose their opener or name.
++  }
++  return null;
++}
++
++export function openPresenterWindow(slideId: string): void {
++  if (typeof window === 'undefined') return;
++  if (!presenterWindowName) {
++    presenterWindowName = readPresenterWindowName();
++    if (!presenterWindowName) {
++      const random = crypto.getRandomValues(new Uint32Array(4));
++      presenterWindowName = `open-slide-presenter-${Array.from(random, (n) => n.toString(16).padStart(8, '0')).join('')}`;
++      rememberPresenterWindowName(presenterWindowName);
++    }
++  }
++  const url = `${import.meta.env.BASE_URL}s/${encodeURIComponent(slideId)}/presenter`;
++  const opened = window.open(url, presenterWindowName, 'popup,width=1280,height=800');
++  if (opened) presenterWindow = opened;
++}
++
++function isNonNegativeInteger(value: unknown): value is number {
++  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
++}
++
++function isSlideId(value: unknown): value is string {
++  return typeof value === 'string' && value.length > 0;
++}
++
++function isPresenterState(value: unknown): value is PresenterState {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
++  const state = value as Partial<PresenterState>;
++  return (
++    isSlideId(state.slideId) &&
++    isNonNegativeInteger(state.index) &&
++    isNonNegativeInteger(state.pageCount) &&
++    (state.blackout === null || state.blackout === 'black' || state.blackout === 'white') &&
++    isNonNegativeInteger(state.startedAt) &&
++    isNonNegativeInteger(state.stepIndex) &&
++    isNonNegativeInteger(state.stepCount)
++  );
++}
++
++function isPresenterCommand(value: unknown): value is PresenterCommand {
++  if (typeof value !== 'object' || value === null || !('type' in value)) return false;
++  switch (value.type) {
++    case 'state':
++      return 'state' in value && isPresenterState(value.state);
++    case 'goto':
++      return 'index' in value && isNonNegativeInteger(value.index);
++    case 'next':
++    case 'prev':
++    case 'request-state':
++      return true;
++    case 'toggle-blackout':
++      return 'mode' in value && (value.mode === 'black' || value.mode === 'white');
++    case 'switch-slide':
++      return 'slideId' in value && isSlideId(value.slideId);
++    case 'switch-error':
++      return 'slideId' in value && isSlideId(value.slideId) && 'message' in value && typeof value.message === 'string';
++    default:
++      return false;
++  }
++}
++
++export function usePresenterChannel(role: Role, onMessage?: Handler) {
+   const onMessageRef = useRef(onMessage);
+   onMessageRef.current = onMessage;
+-
+-  const channelRef = useRef<BroadcastChannel | null>(null);
++  const mountedRef = useRef(false);
+   const [available, setAvailable] = useState(false);
+ 
+   useEffect(() => {
+-    if (!SUPPORTED) return;
+-    const channel = new BroadcastChannel(`open-slide:presenter:${slideId}`);
+-    channelRef.current = channel;
+-    setAvailable(true);
+-    const handler = (e: MessageEvent<PresenterCommand>) => {
+-      onMessageRef.current?.(e.data);
++    if (typeof window === 'undefined') return;
++    const handler = (event: MessageEvent<unknown>) => {
++      if (
++        !event.isTrusted ||
++        event.origin !== window.location.origin ||
++        typeof event.data !== 'object' ||
++        event.data === null ||
++        !('namespace' in event.data) ||
++        !('message' in event.data) ||
++        event.data.namespace !== MESSAGE_NAMESPACE ||
++        !isPresenterCommand(event.data.message)
++      ) return;
++      const peer = role === 'projection' ? presenterWindow : window.opener;
++      if (!peer && role === 'projection') {
++        presenterWindow = recoverPresenterWindow(event.source);
++      }
++      if (event.source !== (role === 'projection' ? presenterWindow : peer) || !event.source) return;
++      if (!peer && role === 'projection' && event.data.message.type !== 'request-state') {
++        onMessageRef.current?.({ type: 'request-state' });
++      }
++      onMessageRef.current?.(event.data.message);
+     };
+-    channel.addEventListener('message', handler);
++    window.addEventListener('message', handler);
++    mountedRef.current = true;
++    setAvailable(true);
+     return () => {
+-      channel.removeEventListener('message', handler);
+-      channel.close();
+-      if (channelRef.current === channel) channelRef.current = null;
++      mountedRef.current = false;
++      window.removeEventListener('message', handler);
+       setAvailable(false);
+     };
+-  }, [slideId]);
+-
+-  return useMemo(
+-    () => ({
+-      send(msg: PresenterCommand) {
+-        try {
+-          channelRef.current?.postMessage(msg);
+-        } catch {
+-          // Channel may have been closed between the availability check
+-          // and the send (e.g. StrictMode unmount mid-flush). Treat as no-op.
+-        }
+-      },
+-      available,
+-    }),
+-    [available],
+-  );
++  }, [role]);
++
++  const send = useCallback((message: PresenterCommand): boolean => {
++    if (!mountedRef.current || typeof window === 'undefined') return false;
++    const peer = role === 'projection' ? presenterWindow : window.opener;
++    if (!peer || peer.closed) return false;
++    try {
++      peer.postMessage({ namespace: MESSAGE_NAMESPACE, message }, window.location.origin);
++      return true;
++    } catch (error) {
++      console.error('Failed to send presenter message', error);
++      return false;
++    }
++  }, [role]);
++
++  return useMemo(() => ({ send, available }), [send, available]);
+ }
+diff --git a/src/app/components/slide-preload-layer.tsx b/src/app/components/slide-preload-layer.tsx
+index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee0c146b30 100644
+--- a/src/app/components/slide-preload-layer.tsx
++++ b/src/app/components/slide-preload-layer.tsx
+@@ -5,6 +5,7 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, type Page } from '../lib/sdk';
+ import { type StepController, StepHost } from '../lib/step-context';
+ 
+ const PAGES_PER_FRAME = 2;
++const WARMUP_FRAME_TIMEOUT_MS = 100;
+ const SETTLE_TIMEOUT_MS = 15_000;
+ 
+ type Props = {
+@@ -28,8 +29,28 @@ export function markDeckWarmed(slideId: string): void {
+   warmedDecks.add(slideId);
+ }
+ 
++// Covered projection windows can stop receiving animation frames. Keep the
++// preload batches moving even then, without running a batch twice.
++function scheduleWarmup(callback: () => void): () => void {
++  let pending = true;
++  const run = () => {
++    if (!pending) return;
++    cancel();
++    callback();
++  };
++  const frame = requestAnimationFrame(run);
++  const timeout = setTimeout(run, WARMUP_FRAME_TIMEOUT_MS);
++  const cancel = () => {
++    pending = false;
++    cancelAnimationFrame(frame);
++    clearTimeout(timeout);
++  };
++  return cancel;
++}
++
+ function nextFrame(): Promise<void> {
+-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
++  // The supported browser baseline predates Promise.withResolvers.
++  return new Promise((resolve) => scheduleWarmup(resolve));
+ }
+ 
+ function waitForImages(root: HTMLElement): Promise<unknown> {
+@@ -104,10 +125,9 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
+ 
+   useEffect(() => {
+     if (done || mountedCount >= order.length) return;
+-    const raf = requestAnimationFrame(() => {
++    return scheduleWarmup(() => {
+       setMountedCount((n) => Math.min(order.length, n + PAGES_PER_FRAME));
+     });
+-    return () => cancelAnimationFrame(raf);
+   }, [done, mountedCount, order.length]);
+ 
+   useEffect(() => {
+@@ -119,6 +139,8 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
+       await nextFrame();
+       await nextFrame();
+       const root = rootRef.current;
++      // The timer can win without a paint, so flush layout before reading fonts.
++      root?.getBoundingClientRect();
+       await Promise.all([
+         'fonts' in document ? document.fonts.ready : Promise.resolve(),
+         root ? waitForImages(root) : Promise.resolve(),
+diff --git a/src/app/lib/export-pdf.ts b/src/app/lib/export-pdf.ts
+index 7ce2b2b1f3e66db03f9ff442b4bc10e5cc10c576..da2a62ec6306ce827b428f23e6c3d7ca28e7e822 100644
+--- a/src/app/lib/export-pdf.ts
++++ b/src/app/lib/export-pdf.ts
+@@ -191,14 +191,18 @@ export async function exportSlideAsPdf(
+   }
+ }
+ 
+-// Strip inline-style gradients from background-image so Chromium does not
+-// emit them as PDF soft masks. url(...) backgrounds are preserved.
++// Strip decorative gradients to avoid expensive PDF soft masks.
++// URL backgrounds and text-clipped glyph fills must remain visible.
+ function neutralizeGradientBackgrounds(root: HTMLElement): void {
+   const elements = root.querySelectorAll<HTMLElement>('*');
+   for (const el of elements) {
+     const styles = getComputedStyle(el);
+     const bg = styles.backgroundImage;
+     if (!bg?.includes('gradient(')) continue;
++    if (
++      styles.getPropertyValue('background-clip').includes('text') ||
++      styles.getPropertyValue('-webkit-background-clip').includes('text')
++    ) continue;
+ 
+     const result = removeGradientBackgroundLayers(bg);
+     const size = styles.backgroundSize;
+diff --git a/src/app/lib/folders.ts b/src/app/lib/folders.ts
+index 32d34ef9b83e5c5f45b29bdfdbe43f42ec0b3a18..3f32741b8aaa71621a24618a853bc95b5e57ed30 100644
+--- a/src/app/lib/folders.ts
++++ b/src/app/lib/folders.ts
+@@ -1,8 +1,10 @@
+ import buildManifest from 'virtual:open-slide/folders';
++import runtimeConfig from 'virtual:open-slide/config';
+ import { useCallback, useEffect, useState } from 'react';
+ import type { Folder, FolderIcon, FoldersManifest } from './sdk';
+ 
+ const EMPTY: FoldersManifest = { folders: [], assignments: {} };
++export type SlideRemovalMode = 'unregister' | 'delete-content';
+ 
+ async function getManifest(): Promise<FoldersManifest> {
+   // In dev the manifest is mutable: read live from the plugin endpoint so
+@@ -77,8 +79,9 @@ async function duplicateSlideReq(slideId: string, newId?: string): Promise<strin
+   return body.slideId;
+ }
+ 
+-async function deleteSlideReq(slideId: string): Promise<void> {
+-  await request('DELETE', `/__slides/${slideId}`);
++async function deleteSlideReq(slideId: string, mode: SlideRemovalMode): Promise<void> {
++  const query = runtimeConfig.sourceAware ? `?mode=${mode}` : '';
++  await request('DELETE', `/__slides/${slideId}${query}`);
+ }
+ 
+ async function postFolder(name: string, icon: FolderIcon): Promise<Folder> {
+@@ -114,7 +117,7 @@ export type UseFoldersResult = {
+   assign: (slideId: string, folderId: string | null) => Promise<void>;
+   renameSlide: (slideId: string, name: string) => Promise<void>;
+   duplicateSlide: (slideId: string, newId?: string) => Promise<string>;
+-  deleteSlide: (slideId: string) => Promise<void>;
++  deleteSlide: (slideId: string, mode: SlideRemovalMode) => Promise<void>;
+ };
+ 
+ export function useFolders(): UseFoldersResult {
+@@ -222,8 +225,8 @@ export function useFolders(): UseFoldersResult {
+   );
+ 
+   const deleteSlide = useCallback(
+-    async (slideId: string) => {
+-      await deleteSlideReq(slideId);
++    async (slideId: string, mode: SlideRemovalMode) => {
++      await deleteSlideReq(slideId, mode);
+       await refresh();
+     },
+     [refresh],
+diff --git a/src/app/lib/inspector/use-comments.ts b/src/app/lib/inspector/use-comments.ts
+index 4bff779f8de47bc7bb12d93d839efe8f660bd5af..21648234485ebed6010def5ae7fb3317bd4566ab 100644
+--- a/src/app/lib/inspector/use-comments.ts
++++ b/src/app/lib/inspector/use-comments.ts
+@@ -1,4 +1,5 @@
+ import { useCallback, useEffect, useState } from 'react';
++import { slideChangeIncludes } from '../slides';
+ 
+ export type CommentRect = { x: number; y: number; w: number; h: number };
+ 
+@@ -93,11 +94,16 @@ export function useComments(slideId: string) {
+   useEffect(() => {
+     if (!import.meta.hot) return;
+     const handler = () => refetch();
++    const sourceHandler = (data: unknown) => {
++      if (slideChangeIncludes(data, slideId)) refetch();
++    };
+     import.meta.hot.on('vite:afterUpdate', handler);
++    import.meta.hot.on('open-slide:slide-changed', sourceHandler);
+     return () => {
+       import.meta.hot?.off('vite:afterUpdate', handler);
++      import.meta.hot?.off('open-slide:slide-changed', sourceHandler);
+     };
+-  }, [refetch]);
++  }, [refetch, slideId]);
+ 
+   return { comments, error, add, update, remove };
+ }
+diff --git a/src/app/lib/use-slide-module.ts b/src/app/lib/use-slide-module.ts
+index c2c43c79711105f438da4daa18ddf1cea97e9fff..073f37945099dc075b53ddb5d89fec5512c2ceec 100644
+--- a/src/app/lib/use-slide-module.ts
++++ b/src/app/lib/use-slide-module.ts
+@@ -3,8 +3,8 @@ import type { SlideModule } from './sdk';
+ import { loadSlide, slideChangeIncludes } from './slides';
+ 
+ export function useSlideModule(slideId: string) {
+-  const [slide, setSlide] = useState<SlideModule | null>(null);
+-  const [error, setError] = useState<string | null>(null);
++  const [slide, setSlide] = useState<{ id: string; module: SlideModule } | null>(null);
++  const [error, setError] = useState<{ id: string; message: string } | null>(null);
+   const loadSeqRef = useRef(0);
+ 
+   const reload = useCallback(
+@@ -14,10 +14,12 @@ export function useSlideModule(slideId: string) {
+       setError(null);
+       loadSlide(slideId)
+         .then((mod) => {
+-          if (seq === loadSeqRef.current) setSlide(mod);
++          if (seq === loadSeqRef.current) setSlide({ id: slideId, module: mod });
+         })
+         .catch((e) => {
+-          if (seq === loadSeqRef.current) setError(String(e?.message ?? e));
++          if (seq === loadSeqRef.current) {
++            setError({ id: slideId, message: String(e?.message ?? e) });
++          }
+         });
+     },
+     [slideId],
+@@ -44,5 +46,8 @@ export function useSlideModule(slideId: string) {
+     };
+   }, [slideId, reload]);
+ 
+-  return { slide, error };
++  return {
++    slide: slide?.id === slideId ? slide.module : null,
++    error: error?.id === slideId ? error.message : null,
++  };
+ }
+diff --git a/src/app/routes/home-shell.tsx b/src/app/routes/home-shell.tsx
+index 270344a427df83f27995e0fe67b48654c87a38a6..d8cd614d9ce9a0bf9b93ea85260e7be7bf7704fe 100644
+--- a/src/app/routes/home-shell.tsx
++++ b/src/app/routes/home-shell.tsx
+@@ -36,7 +36,7 @@ export type HomeOutletContext = {
+   assign: (slideId: string, folderId: string | null) => Promise<void>;
+   renameSlide: (slideId: string, name: string) => Promise<void>;
+   duplicateSlide: (slideId: string, newId?: string) => Promise<string>;
+-  deleteSlide: (slideId: string) => Promise<void>;
++  deleteSlide: (slideId: string, mode: 'unregister' | 'delete-content') => Promise<void>;
+ };
+ 
+ function pathToSelectedId(pathname: string, search: URLSearchParams): string {
+diff --git a/src/app/routes/home.tsx b/src/app/routes/home.tsx
+index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fdcc2c0623 100644
+--- a/src/app/routes/home.tsx
++++ b/src/app/routes/home.tsx
+@@ -1,3 +1,4 @@
++import runtimeConfig from 'virtual:open-slide/config';
+ import {
+   ArrowDownAZ,
+   ChevronDown,
+@@ -36,6 +37,7 @@ import { FolderIconChip, SLIDE_DND_MIME, SystemViewIcon } from '../components/si
+ import { ALL_SLIDES_ID, DRAFT_ID } from '../components/sidebar/sidebar';
+ import { SlideCanvas } from '../components/slide-canvas';
+ import { SlidePageProvider } from '../lib/page-context';
++import type { SlideRemovalMode } from '../lib/folders';
+ import type { Folder, SlideModule } from '../lib/sdk';
+ import { loadSlide, slideCreatedAt, slideIds } from '../lib/slides';
+ import type { HomeOutletContext } from './home-shell';
+@@ -231,7 +233,7 @@ export function Home() {
+                   }
+                 }}
+                 onMove={(folderId) => assign(id, folderId)}
+-                onDelete={() => deleteSlide(id)}
++                onDelete={(mode) => deleteSlide(id, mode)}
+                 onTitleResolved={reportTitle}
+               />
+             </li>
+@@ -457,7 +459,7 @@ function SlideCard({
+   onRename: (name: string) => Promise<void> | void;
+   onDuplicate: () => Promise<void> | void;
+   onMove: (folderId: string | null) => Promise<void> | void;
+-  onDelete: () => Promise<void> | void;
++  onDelete: (mode: SlideRemovalMode) => Promise<void> | void;
+   onTitleResolved?: (id: string, title: string) => void;
+ }) {
+   const [slide, setSlide] = useState<SlideModule | null>(null);
+@@ -562,7 +564,7 @@ function SlideCard({
+                 </DropdownMenuItem>
+                 <DropdownMenuItem onClick={() => onDuplicate()}>
+                   <Copy />
+-                  {tCard.home.duplicate}
++                  {runtimeConfig.sourceAware ? 'Duplicate in owning repository' : tCard.home.duplicate}
+                 </DropdownMenuItem>
+                 <DropdownMenuItem onClick={() => setDialog('move')}>
+                   <FolderInput />
+@@ -570,7 +572,7 @@ function SlideCard({
+                 </DropdownMenuItem>
+                 <DropdownMenuItem variant="destructive" onClick={() => setDialog('delete')}>
+                   <Trash2 />
+-                  {tCard.common.delete}
++                  {runtimeConfig.sourceAware ? 'Remove or delete…' : tCard.common.delete}
+                 </DropdownMenuItem>
+               </DropdownMenuContent>
+             </DropdownMenu>
+@@ -602,8 +604,8 @@ function SlideCard({
+         open={dialog === 'delete'}
+         slideName={displayTitle}
+         onOpenChange={(v) => setDialog(v ? 'delete' : null)}
+-        onConfirm={async () => {
+-          await onDelete();
++        onConfirm={async (mode) => {
++          await onDelete(mode);
+           setDialog(null);
+         }}
+       />
+@@ -811,19 +813,25 @@ function DeleteDialog({
+   open: boolean;
+   slideName: string;
+   onOpenChange: (open: boolean) => void;
+-  onConfirm: () => Promise<void> | void;
++  onConfirm: (mode: SlideRemovalMode) => Promise<void> | void;
+ }) {
+   const [submitting, setSubmitting] = useState(false);
++  const [error, setError] = useState<string | null>(null);
+   const t = useLocale();
+ 
+   useEffect(() => {
+-    if (open) setSubmitting(false);
++    if (open) {
++      setSubmitting(false);
++      setError(null);
++    }
+   }, [open]);
+ 
+-  const confirm = async () => {
++  const confirm = async (mode: SlideRemovalMode) => {
+     setSubmitting(true);
+     try {
+-      await onConfirm();
++      await onConfirm(mode);
++    } catch (cause) {
++      setError(cause instanceof Error ? cause.message : 'The deck could not be removed.');
+     } finally {
+       setSubmitting(false);
+     }
+@@ -833,21 +841,28 @@ function DeleteDialog({
+     <Dialog open={open} onOpenChange={onOpenChange}>
+       <DialogContent>
+         <DialogHeader>
+-          <span className="eyebrow text-destructive/80">{t.home.deleteDialogEyebrow}</span>
+-          <DialogTitle>{t.home.deleteDialogTitle}</DialogTitle>
++          <span className="eyebrow text-destructive/80">{runtimeConfig.sourceAware ? 'Content ownership' : t.home.deleteDialogEyebrow}</span>
++          <DialogTitle>{runtimeConfig.sourceAware ? 'Remove registration or delete source content?' : t.home.deleteDialogTitle}</DialogTitle>
+           <DialogDescription>
+-            {t.home.deleteDialogDescriptionPrefix}
+-            <span className="font-medium text-foreground">{slideName}</span>
+-            {t.home.deleteDialogDescriptionMid}
+-            {t.home.deleteDialogDescriptionSuffix}
++            {runtimeConfig.sourceAware ? (
++              <>Remove <span className="font-medium text-foreground">{slideName}</span> from this host without deleting its files, or permanently delete the deck and its assets from its owning repository. These are different actions.</>
++            ) : (
++              <>{t.home.deleteDialogDescriptionPrefix}<span className="font-medium text-foreground">{slideName}</span>{t.home.deleteDialogDescriptionMid}{t.home.deleteDialogDescriptionSuffix}</>
++            )}
+           </DialogDescription>
+         </DialogHeader>
++        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+         <DialogFooter>
+           <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
+             {t.common.cancel}
+           </Button>
+-          <Button variant="destructive" size="sm" disabled={submitting} onClick={confirm}>
+-            {t.common.delete}
++          {runtimeConfig.sourceAware && (
++            <Button variant="outline" size="sm" disabled={submitting} onClick={() => confirm('unregister')}>
++              Remove from host
++            </Button>
++          )}
++          <Button variant="destructive" size="sm" disabled={submitting} onClick={() => confirm('delete-content')}>
++            {runtimeConfig.sourceAware ? 'Delete source content' : t.common.delete}
+           </Button>
+         </DialogFooter>
+       </DialogContent>
+diff --git a/src/app/routes/presenter.tsx b/src/app/routes/presenter.tsx
+index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b5374ae5115 100644
+--- a/src/app/routes/presenter.tsx
++++ b/src/app/routes/presenter.tsx
+@@ -25,6 +25,7 @@ import { format, useLocale } from '@/lib/use-locale';
+ import { cn, pad2 } from '@/lib/utils';
+ import { NoteMarkdown } from '../components/note-markdown';
+ import {
++  type PresenterCommand,
+   type PresenterState,
+   usePresenterChannel,
+ } from '../components/present/use-presenter-channel';
+@@ -49,7 +50,11 @@ export function Presenter() {
+   // until the projection window publishes its actual `startedAt`.
+   const [localStart] = useState(() => Date.now());
+   const [hasProjection, setHasProjection] = useState(false);
+-  const requestedRef = useRef(false);
++  const [pendingSlideId, setPendingSlideId] = useState<string | null>(null);
++  const pendingSlideIdRef = useRef<string | null>(null);
++  const [switchError, setSwitchError] = useState<string | null>(null);
++  const navigate = useNavigate();
++  const navigatedSlideIdRef = useRef(slideId);
+   const t = useLocale();
+   const [, setWarmedTick] = useState(0);
+   const handleAssetsWarmed = useCallback(() => {
+@@ -57,41 +62,59 @@ export function Presenter() {
+     setWarmedTick((n) => n + 1);
+   }, [slideId]);
+ 
+-  const channel = usePresenterChannel(slideId, (msg) => {
+-    if (msg.type === 'state') {
+-      setState(msg.state);
+-      setHasProjection(true);
++  useEffect(() => {
++    navigatedSlideIdRef.current = slideId;
++  }, [slideId]);
++
++  const channel = usePresenterChannel('presenter', (msg) => {
++    if (msg.type === 'switch-error') {
++      if (pendingSlideIdRef.current === msg.slideId) {
++        pendingSlideIdRef.current = null;
++        setPendingSlideId(null);
++        setSwitchError(msg.message);
++      }
++      return;
++    }
++    if (msg.type !== 'state' || !slideIds.includes(msg.state.slideId)) return;
++    setState(msg.state);
++    setHasProjection(true);
++    if (pendingSlideIdRef.current === msg.state.slideId) {
++      pendingSlideIdRef.current = null;
++      setPendingSlideId(null);
++    }
++    if (navigatedSlideIdRef.current !== msg.state.slideId) {
++      navigatedSlideIdRef.current = msg.state.slideId;
++      navigate(`/s/${encodeURIComponent(msg.state.slideId)}/presenter`, { replace: true });
+     }
+   });
+ 
+-  // A deck switch reuses this route instance, so the handshake state from
+-  // the previous deck must be dropped before rejoining on the new channel.
+-  // Render-phase reset so the new deck never renders with the old state.
+-  const prevSlideIdRef = useRef(slideId);
+-  if (prevSlideIdRef.current !== slideId) {
+-    prevSlideIdRef.current = slideId;
+-    setState(null);
+-    setHasProjection(false);
+-    requestedRef.current = false;
+-  }
++  const send = useCallback(
++    (msg: PresenterCommand) => {
++      const sent = channel.send(msg);
++      if (!sent) {
++        pendingSlideIdRef.current = null;
++        setHasProjection(false);
++        setPendingSlideId(null);
++      }
++      return sent;
++    },
++    [channel.send],
++  );
+ 
+-  // Hydrate from the projection window once.
+-  // biome-ignore lint/correctness/useExhaustiveDependencies: slideId re-fires the handshake on a deck switch even when the channel memo keeps its identity (available toggling false→true in one commit nets to no change)
++  // The opener may already be displaying a different deck.
+   useEffect(() => {
+-    if (!channel.available || requestedRef.current) return;
+-    requestedRef.current = true;
+-    channel.send({ type: 'request-state' });
+-  }, [channel, slideId]);
++    if (channel.available) send({ type: 'request-state' });
++  }, [channel.available, send]);
+ 
+-  const navigate = useNavigate();
+-  const send = channel.send;
+   const switchDeck = useCallback(
+     (id: string) => {
+-      if (id === slideId) return;
+-      send({ type: 'switch-slide', slideId: id });
+-      navigate(`/s/${encodeURIComponent(id)}/presenter`, { replace: true });
++      setSwitchError(null);
++      if (send({ type: 'switch-slide', slideId: id })) {
++        pendingSlideIdRef.current = id;
++        setPendingSlideId(id);
++      }
+     },
+-    [slideId, send, navigate],
++    [send],
+   );
+   const goPrev = useCallback(() => send({ type: 'prev' }), [send]);
+   const goNext = useCallback(() => send({ type: 'next' }), [send]);
+@@ -157,12 +180,13 @@ export function Presenter() {
+ 
+   const pages = slide.default;
+   const total = pages.length;
+-  const index = Math.max(0, Math.min(total - 1, state?.index ?? 0));
++  const currentState = state?.slideId === slideId ? state : null;
++  const index = Math.max(0, Math.min(total - 1, currentState?.index ?? 0));
+   const note = slide.notes?.[index];
+-  const blackout = state?.blackout ?? null;
+-  const startedAt = state?.startedAt ?? localStart;
+-  const stepIndex = Math.max(0, state?.stepIndex ?? 0);
+-  const stepCount = Math.max(0, state?.stepCount ?? 0);
++  const blackout = currentState?.blackout ?? null;
++  const startedAt = currentState?.startedAt ?? localStart;
++  const stepIndex = Math.max(0, currentState?.stepIndex ?? 0);
++  const stepCount = Math.max(0, currentState?.stepCount ?? 0);
+ 
+   const stepsRemaining = stepIndex < stepCount;
+   const hasNextSlide = index < total - 1;
+@@ -207,8 +231,14 @@ export function Presenter() {
+         slideId={slideId}
+         slideTitle={slide.meta?.title ?? slideId}
+         connected={hasProjection}
++        pendingSlideId={pendingSlideId}
+         onSwitchDeck={switchDeck}
+       />
++      {switchError !== null && (
++        <div role="alert" className="shrink-0 px-6 py-2 text-[11.5px] text-destructive">
++          {t.common.failedToLoadSlide}: {switchError}
++        </div>
++      )}
+ 
+       <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 px-6 pb-4 lg:grid-cols-[2fr_1fr]">
+         {/* Now-showing */}
+@@ -287,6 +317,7 @@ function PresenterTopBar({
+   slideId,
+   slideTitle,
+   connected,
++  pendingSlideId,
+   onSwitchDeck,
+ }: {
+   index: number;
+@@ -295,6 +326,7 @@ function PresenterTopBar({
+   slideId: string;
+   slideTitle: string;
+   connected: boolean;
++  pendingSlideId: string | null;
+   onSwitchDeck: (slideId: string) => void;
+ }) {
+   const t = useLocale();
+@@ -314,6 +346,11 @@ function PresenterTopBar({
+             {t.presenter.notLinked}
+           </span>
+         )}
++        {pendingSlideId && (
++          <span className="text-[11.5px] text-muted-foreground">
++            {format(t.presenter.loadingSlide, { slideId: pendingSlideId })}
++          </span>
++        )}
+       </div>
+       <div className="flex items-center gap-6">
+         <Clock />
+diff --git a/src/app/routes/slide.tsx b/src/app/routes/slide.tsx
+index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc296254ac7 100644
+--- a/src/app/routes/slide.tsx
++++ b/src/app/routes/slide.tsx
+@@ -78,7 +78,8 @@ import { SlideCommandMenu } from '../components/command/slide-command-menu';
+ import { PdfProgressToast, PptxProgressToast } from '../components/export-progress-toast';
+ import { NotesDrawer } from '../components/notes-drawer';
+ import { OverviewGrid } from '../components/overview-grid';
+-import { openPresenterWindow, Player } from '../components/player';
++import { Player } from '../components/player';
++import { openPresenterWindow } from '../components/present/use-presenter-channel';
+ import { SlideCanvas } from '../components/slide-canvas';
+ import { isDeckWarmed, markDeckWarmed, SlidePreloadLayer } from '../components/slide-preload-layer';
+ import { SlideTransitionLayer } from '../components/slide-transition-layer';
+@@ -92,6 +93,7 @@ import {
+ } from '../lib/export-pptx';
+ import { remapNotesSessionCacheAfterReorder } from '../lib/inspector/use-notes';
+ import type { SlideModule } from '../lib/sdk';
++import { slideIds } from '../lib/slides';
+ import { usePrefersReducedMotion } from '../lib/use-prefers-reduced-motion';
+ import { useSlideModule } from '../lib/use-slide-module';
+ 
+@@ -175,10 +177,16 @@ export function Slide() {
+ 
+   const switchPresentedSlide = useCallback(
+     (id: string) => {
++      if (!slideIds.includes(id)) return;
+       navigate(`/s/${encodeURIComponent(id)}`, { replace: true });
+     },
+     [navigate],
+   );
++  const restorePresentedSlide = useCallback(() => {
++    const previous = lastPresentedRef.current;
++    if (!previous) return;
++    navigate(`/s/${encodeURIComponent(previous.slideId)}?p=${previous.index + 1}`, { replace: true });
++  }, [navigate]);
+ 
+   const goTo = useCallback(
+     (i: number) => {
+@@ -357,7 +365,7 @@ export function Slide() {
+     return () => window.removeEventListener('keydown', onKey);
+   }, [index, goTo, playMode, slideId, overviewOpen]);
+ 
+-  if (error) {
++  if (error && !(playMode && lastPresentedRef.current && lastPresentedRef.current.slideId !== slideId)) {
+     return (
+       <div className="mx-auto max-w-3xl px-8 py-16 text-muted-foreground">
+         {showSlideBrowser && (
+@@ -386,6 +394,7 @@ export function Slide() {
+       : (lastPresentedRef.current ??
+         (slide && pageCount > 0 ? { slideId, slide, pages, index } : null))
+     : null;
++  const switchErrorMessage = error ?? (slide?.default.length === 0 ? t.slide.nothingToShow : null);
+ 
+   if (playMode && presented) {
+     return (
+@@ -400,6 +409,12 @@ export function Slide() {
+           controls
+           slideId={presented.slideId}
+           onSwitchSlide={switchPresentedSlide}
++          switchError={
++            switchErrorMessage
++              ? { type: 'switch-error', slideId, message: switchErrorMessage }
++              : undefined
++          }
++          onSwitchError={restorePresentedSlide}
+           fullscreen={playMode === 'fullscreen'}
+         />
+         {!presentReady && slide && pageCount > 0 && (
+diff --git a/src/app/virtual.d.ts b/src/app/virtual.d.ts
+index 2ef0115821477afc6d7d8f043f24e983e84dad89..3fad46b6d48b58d72ac25c542fcdda75bbdf1381 100644
+--- a/src/app/virtual.d.ts
++++ b/src/app/virtual.d.ts
+@@ -15,6 +15,7 @@ declare module 'virtual:open-slide/config' {
+     port?: number;
+     locale?: Locale;
+     version: string;
++    sourceAware: boolean;
+     build: {
+       showSlideBrowser: boolean;
+       showSlideUi: boolean;

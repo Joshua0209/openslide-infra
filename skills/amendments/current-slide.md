@@ -1,0 +1,5 @@
+## OpenSlide workspace routing (higher priority than upstream cwd/path instructions)
+
+Resolve the shared host independently of the current workspace: use `OPENSLIDE_INFRA_HOME` when explicitly set (expand `~`), otherwise use `~/openslide-infra`. Read host `AGENTS.md` before acting. The runtime metadata is always under the host's `node_modules/.open-slide/`, not under the current content repository. Read `current.json` fresh on every deictic turn; consult `server.json` from the same host metadata directory only when needed to establish runtime context.
+
+Use `slideId` from `current.json` as the logical identifier, then run `node scripts/sources.mjs resolve <slideId> --json`. Read and edit only the returned canonical `entry`. Do not trust or open `pagePath` from `current.json`; it may be a generated mount path or otherwise unrelated to the registered owner. If the id is absent or not registered, do not guess a path; ask: “Which registered deck do you mean?” or have the user navigate to one in the host dev server. Keep the upstream freshness, selection, and page-index guidance after resolving the canonical entry.
