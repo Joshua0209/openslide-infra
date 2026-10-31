@@ -6,7 +6,9 @@ This repository is the shared host, not a content repository. Run dependency, de
 
 `npm run dev` validates the managed global OMP skills when installed, regenerates registered deck mounts, and runs `open-slide dev --no-skills-check`. Open the printed localhost URL for the single deck picker. There is no public deployment or new source remote in this migration. `npm run typecheck` explicitly checks every registered canonical entry. `npm run build` materializes real runtime-only deck files, checks them, builds one static site, and restores local mounts. `npm run preview` serves the local static output.
 
-The maintained `patches/@open-slide__core@2.2.0.patch`, `pnpm-workspace.yaml`, and `pnpm-lock.yaml` move together. Keep presenter/projection pairing and the timer-backed hidden-window preload behavior. After changing the patch, restart dev, reload projection, and close/reopen presenter mode.
+The maintained `patches/@open-slide__core@2.3.1.patch`, `pnpm-workspace.yaml`, and `pnpm-lock.yaml` move together. Keep presenter/projection pairing and the timer-backed hidden-window preload behavior. After changing the patch, restart dev, reload projection, and close/reopen presenter mode.
+
+The agent panel uses only the installed OMP CLI through the named `agent` export in `open-slide.sources.mjs` and the host-owned `lib/agent/` adapter. Keep the upstream runner/store/SSE UI, but never enable workspace SDK installation, generic blank-deck creation, or automatic directory renaming for registered sources. Resolve canonical ownership on every turn and bind resumed conversations to that source/deck/root tuple. OMP sessions and metadata stay under host `node_modules/.open-slide/`, which must remain denied to Vite file serving. Agent routes require direct same-origin localhost requests; other local processes are trusted. Native write/exec approvals are not a filesystem sandbox. Keep using the managed global OMP skills and owner-explicit source CLI.
 
 ## Source registry
 

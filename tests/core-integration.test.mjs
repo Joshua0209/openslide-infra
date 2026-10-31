@@ -25,7 +25,7 @@ async function writeJson(file, value) {
   await writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-async function prepareFiles(root, { sourceMode = 'local' } = {}) {
+async function prepareFiles(root, { sourceMode = 'local', agent = false, dialogFixture = false } = {}) {
   const host = path.join(root, 'host');
   const source = path.join(root, 'source');
   const deck = path.join(source, 'slides/external');
@@ -48,7 +48,26 @@ async function prepareFiles(root, { sourceMode = 'local' } = {}) {
   });
   await writeJson(path.join(host, 'deck-sources.local.json'), { checkouts: { fixture: source } });
   const registryUrl = pathToFileURL(path.join(hostInstallation, 'lib/source-registry.mjs')).href;
-  await writeFile(path.join(host, 'open-slide.sources.mjs'), `import { loadRegistry } from ${JSON.stringify(registryUrl)};\nexport default await loadRegistry(${JSON.stringify(host)}, { mode: ${JSON.stringify(sourceMode)} });\n`);
+  const agentUrl = pathToFileURL(path.join(hostInstallation, 'lib/agent/adapter.mjs')).href;
+  await writeFile(path.join(host, 'open-slide.sources.mjs'), [
+    `import { loadRegistry } from ${JSON.stringify(registryUrl)};`,
+    `const sources = await loadRegistry(${JSON.stringify(host)}, { mode: ${JSON.stringify(sourceMode)} });`,
+    'export default sources;',
+    ...(agent ? [
+      `import { createHostAgent } from ${JSON.stringify(agentUrl)};`,
+      `const hostAgent = createHostAgent(${JSON.stringify(host)}, sources);`,
+      ...(dialogFixture ? [
+        'export const requestController = new AbortController();',
+        'let resolveTurn;',
+        'const turnFinished = new Promise((resolve) => { resolveTurn = resolve; });',
+        'export const finishTurn = () => resolveTurn();',
+        `export const agent = { ...hostAgent, providers: { omp: { ...hostAgent.providers.omp, async run(opts) {
+          await opts.askUser([{ header: 'Fixture', question: 'Choose an option', options: [{label:'Alpha'}, {label:'Beta'}], multiSelect: false }], requestController.signal);
+          await turnFinished;
+        } } } };`,
+      ] : ['export const agent = hostAgent;']),
+    ] : []),
+  ].join('\n'));
   const { loadRegistry } = await import(registryUrl);
   const registry = await loadRegistry(host);
   if (sourceMode === 'staged') {
@@ -60,15 +79,15 @@ async function prepareFiles(root, { sourceMode = 'local' } = {}) {
   return { host, source, deck, entry };
 }
 
-async function fixture(t) {
+async function fixture(t, { agent = false, enabled = true, dialogFixture = false } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'openslide-runtime-')));
   let server;
   t.after(async () => {
     await server?.close();
     await rm(root, { recursive: true, force: true });
   });
-  const files = await prepareFiles(root);
-  const config = await createViteConfig({ userCwd: files.host, config: { slidesDir: 'slides' }, mode: 'serve' });
+  const files = await prepareFiles(root, { agent, dialogFixture });
+  const config = await createViteConfig({ userCwd: files.host, config: { slidesDir: 'slides', agent: { enabled } }, mode: 'serve' });
   server = await createServer({
     ...config,
     cacheDir: path.join(files.host, 'node_modules/.vite'),
@@ -84,6 +103,10 @@ async function fixture(t) {
     get url() {
       const address = server.httpServer?.address();
       return `http://127.0.0.1:${address?.port ?? initialPort}`;
+    },
+    stop: async () => {
+      await server?.close();
+      server = undefined;
     },
   };
 }
@@ -161,6 +184,129 @@ test('production loading dispatches staged entries by their registered deck IDs'
   assert.deepEqual(module.slideIds, ['external']);
   assert.equal((await module.loadSlide('external')).meta.title, 'External fixture');
   await assert.rejects(module.loadSlide('unregistered'), /Slide not found: unregistered/);
+});
+
+test('blank creation cannot bypass the registered source owner workflow', async (t) => {
+  const f = await fixture(t);
+  const before = await readFile(path.join(f.host, 'deck-sources.json'));
+  const response = await mutate(f.url, '/__slides', 'POST', {});
+  assert.equal(response.status, 409, await response.text());
+  assert.deepEqual(await readFile(path.join(f.host, 'deck-sources.json')), before);
+  await assert.rejects(lstat(path.join(f.host, 'slides/untitled')), { code: 'ENOENT' });
+  assert.equal((await lstat(path.join(f.host, 'slides/external'))).isSymbolicLink(), true);
+});
+
+test('registered-source hosts cannot install or run the single-workspace agent', async (t) => {
+  const f = await fixture(t);
+  const before = await readFile(path.join(f.host, 'package.json'));
+  const status = await fetch(`${f.url}/__agent/status`).then((response) => response.json());
+  assert.equal(status.enabled, false);
+  const install = await mutate(f.url, '/__agent/install', 'POST', { provider: 'codex' });
+  assert.equal(install.status, 404, await install.text());
+  const session = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'codex' });
+  assert.equal(session.status, 404, await session.text());
+  assert.deepEqual(await readFile(path.join(f.host, 'package.json')), before);
+  await f.stop();
+  await assert.rejects(lstat(path.join(f.host, 'node_modules/.open-slide/agent-sessions.json')), { code: 'ENOENT' });
+});
+
+test('OMP source hosts reject SDK installs, unknown providers, unregistered decks, and cross-origin mutations', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const before = await readFile(path.join(f.host, 'package.json'));
+  const install = await mutate(f.url, '/__agent/install', 'POST', { provider: 'codex' });
+  assert.equal(install.status, 409, await install.text());
+  const unsupported = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'codex', slideId: 'external' });
+  assert.equal(unsupported.status, 400, await unsupported.text());
+  const missing = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'missing' });
+  assert.equal(missing.status, 404, await missing.text());
+  const crossOrigin = await fetch(`${f.url}/__agent/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://untrusted.example' },
+    body: JSON.stringify({ provider: 'omp', slideId: 'external' }),
+  });
+  assert.equal(crossOrigin.status, 403, await crossOrigin.text());
+  assert.deepEqual(await readFile(path.join(f.host, 'package.json')), before);
+  assert.deepEqual(await fetch(`${f.url}/__agent/sessions`).then((r) => r.json()), { sessions: [] });
+});
+
+test('explicitly disabling OMP leaves no agent persistence behind', async (t) => {
+  const f = await fixture(t, { agent: true, enabled: false });
+  const status = await fetch(`${f.url}/__agent/status`).then((r) => r.json());
+  assert.equal(status.enabled, false);
+  const response = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'external' });
+  assert.equal(response.status, 404, await response.text());
+  await f.stop();
+  await assert.rejects(lstat(path.join(f.host, 'node_modules/.open-slide/agent-sessions.json')), { code: 'ENOENT' });
+});
+
+test('other localhost origins cannot read agent history or bypass mutation guards with forwarded headers', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const otherOrigin = 'http://127.0.0.1:1';
+  for (const route of ['/status', '/sessions', '/events']) {
+    const response = await fetch(`${f.url}/__agent${route}`, { headers: { origin: otherOrigin } });
+    assert.equal(response.status, 403, await response.text());
+  }
+  const spoofed = await fetch(`${f.url}/__agent/sessions`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      origin: otherOrigin,
+      'sec-fetch-site': 'same-site',
+      'x-forwarded-host': '127.0.0.1:1',
+      'x-forwarded-proto': 'http',
+    },
+    body: JSON.stringify({ provider: 'omp', slideId: 'external' }),
+  });
+  assert.equal(spoofed.status, 403, await spoofed.text());
+  const direct = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'external' });
+  assert.equal(direct.status, 200, await direct.text());
+  const sessions = await fetch(`${f.url}/__agent/sessions`).then((r) => r.json());
+  assert.deepEqual(sessions.sessions.map((s) => [s.provider, s.slideId]), [['omp', 'external']]);
+});
+
+test('raw filesystem routes cannot disclose runtime metadata or OMP transcripts', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const privateRoot = path.join(f.host, 'node_modules/.open-slide');
+  await mkdir(path.join(privateRoot, 'omp-sessions/conversation'), { recursive: true });
+  for (const name of ['agent-sessions.json', 'agent-sessions.json.tmp', 'omp-sessions/conversation/session.jsonl']) {
+    const file = path.join(privateRoot, name);
+    await writeFile(file, 'private fixture conversation');
+    const response = await fetch(`${f.url}/@fs/${file}?raw`);
+    assert.equal(response.status, 403, await response.text());
+  }
+  const environmentFile = path.join(f.host, '.env.local');
+  await writeFile(environmentFile, 'PRIVATE_FIXTURE=secret');
+  const environment = await fetch(`${f.url}/@fs/${environmentFile}?raw`);
+  assert.equal(environment.status, 403, await environment.text());
+});
+
+test('cancelled native requests stop accepting answers while their turn continues', async (t) => {
+  const f = await fixture(t, { agent: true, dialogFixture: true });
+  const adapter = await import(pathToFileURL(path.join(f.host, 'open-slide.sources.mjs')).href);
+  try {
+    const created = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'external' });
+    const session = await created.json();
+    const sent = await mutate(f.url, `/__agent/sessions/${session.id}/messages`, 'POST', { text: 'Ask the fixture question', context: { slideId: 'external' } });
+    assert.equal(sent.status, 202, await sent.text());
+    let current;
+    const deadline = Date.now() + 3_000;
+    do {
+      current = await fetch(`${f.url}/__agent/sessions/${session.id}`).then((r) => r.json());
+      if (current.items.some((item) => item.kind === 'question')) break;
+      await setTimeout(5);
+    } while (Date.now() < deadline);
+    const question = current.items.find((item) => item.kind === 'question');
+    assert.equal(question?.status, 'pending');
+    adapter.requestController.abort();
+    const cancelled = await fetch(`${f.url}/__agent/sessions/${session.id}`).then((r) => r.json());
+    assert.equal(cancelled.status, 'running');
+    assert.equal(cancelled.items.find((item) => item.id === question.id).status, 'cancelled');
+    const stale = await mutate(f.url, `/__agent/sessions/${session.id}/respond`, 'POST', { itemId: question.id, answers: { 'Choose an option': 'Beta' } });
+    assert.equal(stale.status, 409, await stale.text());
+  } finally {
+    adapter.finishTurn();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 });
 
 test('a global asset used by an external SVG helper is attributed and not unused', async (t) => {

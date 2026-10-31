@@ -1,2 +1,2 @@
 patchedDependencies:
-  '@open-slide/core@2.2.0': patches/@open-slide__core@2.2.0.patch
+  '@open-slide/core@2.3.1': patches/@open-slide__core@2.3.1.patch

@@ -1,228 +1,173 @@
-diff --git a/dist/config-Ces2X_3T.js b/dist/config-Ces2X_3T.js
-index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e3756518689986bc8a 100644
---- a/dist/config-Ces2X_3T.js
-+++ b/dist/config-Ces2X_3T.js
-@@ -1,8 +1,9 @@
+diff --git a/dist/config-D2Mq1vSW.js b/dist/config-D2Mq1vSW.js
+index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a64715080a90b 100644
+--- a/dist/config-D2Mq1vSW.js
++++ b/dist/config-D2Mq1vSW.js
+@@ -1,5 +1,6 @@
  import { n as defaultDesign } from "./design-Cpqx7SJs.js";
- import { C as reorderDefaultExportPagesInSource, D as updateMetaTitleInSource, E as rmSlideDir, O as validateSlideName, S as removePageFromDefaultExportInSource, T as resolveSlideEntry, _ as SLIDE_ID_RE, a as readBody, b as duplicateSlideDir, c as FOLDER_ID_RE, d as readManifest, f as validateIcon, g as shortId, h as writeManifest, i as makeContext, k as validateMutationRequest, l as foldersManifestPath, m as validateReorder, n as registerUpdateRoutes, o as readSlideSource, p as validateName, r as json, s as resolveSlideEntryPath, u as newFolderId, v as duplicateNotesElementInSource, w as reorderNotesArrayInSource, x as removeNotesElementInSource, y as duplicatePageInDefaultExportInSource } from "./update-CPBitJQq.js";
-+import { registerSourceRegistry, sourceRegistryFor } from "./update-CPBitJQq.js";
+ import { A as reorderNotesArrayInSource, C as duplicatePageInDefaultExportInSource, D as removePageFromDefaultExportInSource, E as removeNotesElementInSource, F as validateSlideName, I as isLoopbackRequest, L as validateMutationRequest, M as rmSlideDir, N as slugifyTitle, O as renameSlideDir, P as updateMetaTitleInSource, S as duplicateNotesElementInSource, T as readMetaTitleInSource, _ as writeManifest, a as json, b as SLIDE_ID_RE, c as readSlideSource, d as foldersManifestPath, f as newFolderId, g as validateReorder, h as validateName, i as BodyTooLargeError, j as resolveSlideEntry, k as reorderDefaultExportPagesInSource, l as resolveSlideEntryPath, m as validateIcon, n as registerUpdateRoutes, o as makeContext, p as readManifest, r as runCommand, s as readBody, t as detectPackageManager, u as FOLDER_ID_RE, v as shortId, w as duplicateSlideDir, x as createBlankSlideDir } from "./update-BivdNgL3.js";
++import { registerSourceRegistry, sourceRegistryFor } from "./update-BivdNgL3.js";
  import { createRequire } from "node:module";
  import path from "node:path";
--import { fileURLToPath } from "node:url";
-+import { fileURLToPath, pathToFileURL } from "node:url";
- import { existsSync, readFileSync, rmSync } from "node:fs";
- import fs from "node:fs/promises";
- import { parse } from "@babel/parser";
-@@ -13,6 +14,11 @@ import * as t from "@babel/types";
- import { isJSXElement, isJSXFragment } from "@babel/types";
- import fg from "fast-glob";
+ import { fileURLToPath, pathToFileURL } from "node:url";
+@@ -15,6 +16,11 @@ import fg from "fast-glob";
  import { loadConfigFromFile, normalizePath } from "vite";
+ import * as t from "@babel/types";
+ import { isJSXElement, isJSXFragment } from "@babel/types";
 +function reportSourceError(server, error) {
 +	const message = error instanceof Error ? error.message : String(error);
 +	server.config.logger.error(`Source registry: ${message}`);
 +	server.ws.send({ type: "error", err: { message, stack: error instanceof Error ? error.stack ?? "" : "" } });
 +}
- //#region src/editing/babel-walk.ts
- const SKIP_KEYS = /* @__PURE__ */ new Set([
- 	"loc",
-@@ -26,21 +32,21 @@ const SKIP_KEYS = /* @__PURE__ */ new Set([
- ]);
- function walk(ast, visit, accept) {
- 	let stopped = false;
--	const recurse = (node) => {
-+	const recurse = (node, parent = null, grandparent = null) => {
- 		if (stopped || !node || typeof node !== "object") return;
- 		if (Array.isArray(node)) {
--			for (const c of node) recurse(c);
-+			for (const c of node) recurse(c, parent, grandparent);
- 			return;
- 		}
- 		const n = node;
- 		if (typeof n.type !== "string") return;
--		if (accept(n) && visit(n) === "stop") {
-+		if (accept(n) && visit(n, parent, grandparent) === "stop") {
- 			stopped = true;
- 			return;
- 		}
- 		for (const key of Object.keys(n)) {
- 			if (SKIP_KEYS.has(key)) continue;
--			recurse(n[key]);
-+			recurse(n[key], n, parent);
- 		}
- 	};
- 	recurse(ast);
-@@ -1137,7 +1143,11 @@ function findAssetUsages(source, assetPath) {
- 	if (!ast) return 0;
- 	const target = findImports$1(ast).find((imp) => imp.source === assetPath && imp.defaultIdent);
- 	if (!target?.defaultIdent) return 0;
--	return collectImgSrcUses(ast, target.defaultIdent).length;
-+	let count = 0;
-+	walkAll(ast, (node, parent, grandparent) => {
-+		if (t.isIdentifier(node) && node.name === target.defaultIdent && parent && t.isReferenced(node, parent, grandparent)) count++;
-+	});
-+	return count;
+ //#region src/editing/placeholder-id.ts
+ const UNTITLED_SLIDE_ID_RE = /^untitled(-\d+)?$/;
+ //#endregion
+@@ -597,7 +603,7 @@ function createClaudeProvider() {
  }
- function findReferencedAssets(source, assetPaths) {
- 	const referenced = /* @__PURE__ */ new Set();
-@@ -1146,19 +1156,16 @@ function findReferencedAssets(source, assetPaths) {
- 	if (!ast) return referenced;
- 	const wanted = new Set(assetPaths);
- 	const identToPath = /* @__PURE__ */ new Map();
--	const importLocals = /* @__PURE__ */ new Set();
- 	for (const imp of findImports$1(ast)) {
- 		if (!imp.defaultIdent) continue;
- 		if (!wanted.has(imp.source)) continue;
- 		identToPath.set(imp.defaultIdent, imp.source);
--		for (const spec of imp.node.specifiers) if (t.isImportDefaultSpecifier(spec) && spec.local.name === imp.defaultIdent) importLocals.add(spec.local);
- 	}
- 	if (identToPath.size === 0) return referenced;
--	walkAll(ast, (n) => {
--		if (!t.isIdentifier(n)) return;
-+	walkAll(ast, (n, parent, grandparent) => {
-+		if (!t.isIdentifier(n) || !parent || !t.isReferenced(n, parent, grandparent)) return;
- 		const p = identToPath.get(n.name);
- 		if (!p) return;
--		if (importLocals.has(n)) return;
- 		referenced.add(p);
- 	});
- 	return referenced;
-@@ -1265,10 +1272,14 @@ function resolveAssetsDir(slidesRoot, slideId) {
- 	return path.join(slideDir, "assets");
+ //#endregion
+ //#region src/agent/types.ts
+-const AGENT_PROVIDER_IDS = ["claude", "codex"];
++const AGENT_PROVIDER_IDS = ["claude", "codex", "omp"];
+ const AGENT_EFFORTS = [
+ 	"minimal",
+ 	"low",
+@@ -613,7 +619,7 @@ function isAgentEffort(value) {
+ 	return typeof value === "string" && AGENT_EFFORTS.includes(value);
  }
- function resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope) {
-+	const registry = sourceRegistryFor(slidesRoot);
-+	if (registry) return registry.assetsDir(scope);
- 	if (scope === "@global") return globalAssetsRoot;
- 	return resolveAssetsDir(slidesRoot, scope);
+ function sessionSummary(session) {
+-	const { providerSessionId: _p, providerCheckpoint: _c, trimmed: _t, items: _i, ...summary } = session;
++	const { providerSessionId: _p, providerCheckpoint: _c, workspaceKey: _w, trimmed: _t, items: _i, ...summary } = session;
+ 	return summary;
  }
- function resolveScopedAssetFile(slidesRoot, globalAssetsRoot, scope, filename) {
-+	const registry = sourceRegistryFor(slidesRoot);
-+	if (registry) return validateAssetName(filename) ? registry.assetFile(scope, filename) : null;
- 	const assetsDir = resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope);
- 	if (!assetsDir) return null;
- 	if (!validateAssetName(filename)) return null;
-@@ -1293,7 +1304,8 @@ function registerAssetRoutes(server, ctx) {
- 				const isGlobal = scope === GLOBAL_SCOPE;
- 				const assetPath = isGlobal ? `@assets/${filename}` : `./assets/${filename}`;
- 				let slideIds;
--				if (isGlobal) try {
-+				if (isGlobal && ctx.sources) slideIds = ctx.sources.list().map((deck) => deck.id);
-+				else if (isGlobal) try {
- 					slideIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
- 				} catch {
- 					slideIds = [];
-@@ -1341,7 +1353,9 @@ function registerAssetRoutes(server, ctx) {
- 				const assets = [];
- 				for (const name of entries) {
- 					if (!validateAssetName(name)) continue;
--					const stat = await fs.stat(path.join(scopedDir, name));
-+					const assetFile = resolveScopedAssetFile(ctx.slidesRoot, ctx.globalAssetsRoot, slideId, name);
-+					if (!assetFile) continue;
-+					const stat = await fs.stat(assetFile);
- 					if (!stat.isFile()) continue;
- 					assets.push({
- 						name,
-@@ -1357,7 +1371,8 @@ function registerAssetRoutes(server, ctx) {
- 				if (assets.length > 0) {
- 					const isGlobal = slideId === GLOBAL_SCOPE;
- 					let scanIds;
--					if (isGlobal) try {
-+					if (isGlobal && ctx.sources) scanIds = ctx.sources.list().map((deck) => deck.id);
-+					else if (isGlobal) try {
- 						scanIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
- 					} catch {
- 						scanIds = [];
-@@ -2190,13 +2205,13 @@ function registerSlideRoutes(server, ctx) {
- 				if (!SLIDE_ID_RE.test(slideId)) return json(res, 400, { error: "invalid slideId" });
- 				const body = await readBody(req);
- 				if (body.newId !== void 0 && typeof body.newId !== "string") return json(res, 400, { error: "invalid newId" });
--				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId);
-+				if (body.source !== void 0 && typeof body.source !== "string") return json(res, 400, { error: "invalid destination source" });
-+				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId, body.source);
- 				if (!duplicated.ok) return json(res, duplicated.status, { error: duplicated.error });
- 				const manifest = await readManifest(ctx.manifestPath);
- 				const folderId = manifest.assignments[slideId];
- 				if (folderId) {
--					manifest.assignments[duplicated.slideId] = folderId;
--					await writeManifest(ctx.manifestPath, manifest);
-+					await writeManifest(ctx.manifestPath, { ...manifest, assignments: { ...manifest.assignments, [duplicated.slideId]: folderId } });
+ //#endregion
+@@ -1115,29 +1121,36 @@ function createAgentRunner(opts) {
+ 		const text = options.text.trim();
+ 		if (!text) throw new Error("empty prompt");
+ 		const provider = providers[session.provider];
++		if (!provider) throw new Error("provider is not configured");
+ 		let context = options.context;
+ 		let promptText = text;
+ 		let resumeAt = null;
++		let historyPatch;
++		let truncateAt;
+ 		if (options.edit) {
+ 			const index = session.items.findIndex((i) => i.id === options.edit);
+ 			const target = session.items[index];
+ 			if (target?.kind !== "user") throw new Error("unknown message");
+ 			if (!session.trimmed && !session.items.slice(0, index).some((i) => i.kind === "user")) {
+-				store.patch(sessionId, {
++				historyPatch = {
+ 					providerSessionId: null,
+ 					providerCheckpoint: null
+-				});
++				};
+ 				if (target.newDeck && context) context = {
+ 					...context,
+ 					newDeck: true
+ 				};
+ 			} else if (provider.canRewind && target.resumeAt) {
+ 				resumeAt = target.resumeAt;
+-				store.patch(sessionId, { providerCheckpoint: resumeAt });
++				historyPatch = { providerCheckpoint: resumeAt };
+ 				promptText = rewoundPrompt(text);
+ 			} else promptText = editedPrompt(target.text, text);
+-			store.truncateFrom(sessionId, target.id);
++			truncateAt = target.id;
+ 		}
++		const workspace = opts.prepareTurn?.(session, context, promptText);
++		if (workspace) store.patch(sessionId, { workspaceKey: workspace.workspaceKey });
++		if (historyPatch) store.patch(sessionId, historyPatch);
++		if (truncateAt) store.truncateFrom(sessionId, truncateAt);
+ 		const controller = new AbortController();
+ 		running.set(sessionId, controller);
+ 		lastOptions.set(sessionId, {
+@@ -1252,12 +1265,15 @@ function createAgentRunner(opts) {
+ 					return;
+ 			}
+ 		};
+-		const askUser = (questions) => new Promise((resolve) => {
+-			if (controller.signal.aborted) return resolve(null);
++		const askUser = (questions, requestSignal) => new Promise((resolve) => {
++			if (controller.signal.aborted || requestSignal?.aborted) return resolve(null);
+ 			const item = appendQuestion(questions);
++			const cancel = () => pending.get(item.id)?.resolve(null);
+ 			pending.set(item.id, {
++				sessionId,
+ 				kind: "question",
+ 				resolve: (answers) => {
++					requestSignal?.removeEventListener("abort", cancel);
+ 					pending.delete(item.id);
+ 					store.updateItem(sessionId, item.id, "question", {
+ 						answers,
+@@ -1266,9 +1282,11 @@ function createAgentRunner(opts) {
+ 					resolve(answers);
  				}
- 				return json(res, 200, {
- 					ok: true,
-@@ -2234,6 +2249,14 @@ function registerSlideRoutes(server, ctx) {
- 			if (method === "DELETE") {
- 				const requestCheck = validateMutationRequest(req);
- 				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
-+				if (ctx.sources) {
-+					const mode = url.searchParams.get("mode");
-+					if (!ctx.sources.deck(slideId)) return json(res, 404, { error: "slide not registered" });
-+					if (mode === "unregister") await ctx.sources.unregister(slideId);
-+					else if (mode === "delete-content") await ctx.sources.deleteContent(slideId);
-+					else return json(res, 400, { error: "Choose unregister or delete-content explicitly" });
-+					return json(res, 200, { ok: true, removed: mode });
-+				}
- 				if (!await rmSlideDir(ctx.slidesRoot, slideId)) return json(res, 404, { error: "slide not found" });
- 				const manifest = await readManifest(ctx.manifestPath);
- 				delete manifest.assignments[slideId];
-@@ -2308,11 +2331,23 @@ function registerWatchers(server, ctx) {
  			});
- 			return;
- 		}
--		if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
--		const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
--		if (parts.length < 3 || parts[1] !== "assets") return;
--		const slideId = parts[0];
--		if (!SLIDE_ID_RE.test(slideId)) return;
-+		let slideId;
-+		if (ctx.sources) {
-+			try {
-+				slideId = ctx.sources.idForPath(p);
-+				const deck = slideId ? ctx.sources.deck(slideId) : null;
-+				if (!deck || ![path.join(deck.root, "assets"), path.join(deck.mountPath, "assets")].some((root) => p.startsWith(root + path.sep))) return;
-+			} catch (error) {
-+				reportSourceError(server, error);
-+				return;
-+			}
-+		} else {
-+			if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
-+			const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
-+			if (parts.length < 3 || parts[1] !== "assets") return;
-+			slideId = parts[0];
-+			if (!SLIDE_ID_RE.test(slideId)) return;
-+		}
- 		server.ws.send({
- 			type: "custom",
- 			event: "open-slide:assets-changed",
-@@ -2390,7 +2425,17 @@ function currentPlugin(opts) {
- 					const pageIndex = Math.max(0, Math.min(totalPages - 1, rawIndex));
- 					const slideTitle = typeof raw.slideTitle === "string" ? raw.slideTitle : raw.slideId;
- 					const view = raw.view === "assets" ? "assets" : "slides";
--					const pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
-+					const registry = sourceRegistryFor(path.resolve(userCwd, slidesDir));
-+					let pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
-+					if (registry) {
-+						try {
-+							pagePath = registry.entry(raw.slideId);
-+						} catch (error) {
-+							reportSourceError(server, error);
-+							return;
-+						}
-+					}
-+					if (!pagePath) return;
- 					if (cached?.slideId !== raw.slideId || cached?.pageIndex !== pageIndex) next.selection = null;
- 					next.slideId = raw.slideId;
- 					next.pageIndex = pageIndex;
-@@ -2840,7 +2885,8 @@ function locTagsPlugin(opts) {
- 		apply: "serve",
- 		enforce: "pre",
- 		transform(code, id) {
--			if (!isSlideSourceFile(id, slidesRoot)) return null;
-+			const registry = sourceRegistryFor(slidesRoot);
-+			if (registry ? !id.split(/[?#]/)[0].endsWith(".tsx") || !registry.idForPath(id) : !isSlideSourceFile(id, slidesRoot)) return null;
- 			const next = injectLocTags(code);
- 			if (next === null) return null;
- 			return {
-@@ -3017,6 +3063,8 @@ function resolved$1(id) {
++			requestSignal?.addEventListener("abort", cancel, { once: true });
++			if (requestSignal?.aborted) cancel();
+ 		});
+-		const requestPermission = (request) => new Promise((resolve) => {
+-			if (controller.signal.aborted) return resolve(false);
++		const requestPermission = (request, requestSignal) => new Promise((resolve) => {
++			if (controller.signal.aborted || requestSignal?.aborted) return resolve(false);
+ 			const item = store.appendItem(sessionId, {
+ 				kind: "permission",
+ 				id: newId("p"),
+@@ -1279,17 +1297,23 @@ function createAgentRunner(opts) {
+ 				status: options.autoApprove ? "allowed" : "pending"
+ 			});
+ 			if (options.autoApprove) return resolve(true);
++			const cancel = () => pending.get(item.id)?.resolve(false);
+ 			pending.set(item.id, {
++				sessionId,
+ 				kind: "permission",
+ 				resolve: (allow) => {
++					requestSignal?.removeEventListener("abort", cancel);
+ 					pending.delete(item.id);
+ 					store.updateItem(sessionId, item.id, "permission", { status: allow ? "allowed" : "denied" });
+ 					resolve(allow);
+ 				}
+ 			});
++			requestSignal?.addEventListener("abort", cancel, { once: true });
++			if (requestSignal?.aborted) cancel();
+ 		});
+ 		const finish = () => {
+ 			running.delete(sessionId);
++			for (const entry of pending.values()) if (entry.sessionId === sessionId) cancelPrompt(entry);
+ 			if (!store.get(sessionId)) return;
+ 			for (const id of openText) store.updateItem(sessionId, id, "assistant", { streaming: false });
+ 			for (const id of openTools) store.updateItem(sessionId, id, "tool", { status: "error" });
+@@ -1309,12 +1333,13 @@ function createAgentRunner(opts) {
+ 				console.error("[open-slide] agent turn-end handler failed:", err);
+ 			});
+ 		};
+-		const prompt = buildTurnPrompt(promptText, context);
++		const prompt = workspace?.prompt ?? buildTurnPrompt(promptText, context);
+ 		provider.run({
+-			cwd: userCwd,
+-			writableRoots,
++			cwd: workspace?.cwd ?? userCwd,
++			writableRoots: workspace?.writableRoots ?? writableRoots,
++			workspaceKey: workspace?.workspaceKey,
+ 			prompt,
+-			systemPromptAppend: systemPromptAppend(provider.askInstruction),
++			systemPromptAppend: workspace?.systemPromptAppend ?? systemPromptAppend(provider.askInstruction),
+ 			resume: session.providerSessionId,
+ 			resumeAt,
+ 			model: options.model ?? null,
+@@ -1334,11 +1359,7 @@ function createAgentRunner(opts) {
+ 	function stop(sessionId) {
+ 		const controller = running.get(sessionId);
+ 		if (!controller) return false;
+-		const session = store.get(sessionId);
+-		if (session) for (const item of session.items) {
+-			const prompt = pending.get(item.id);
+-			if (prompt) cancelPrompt(prompt);
+-		}
++		for (const entry of pending.values()) if (entry.sessionId === sessionId) cancelPrompt(entry);
+ 		controller.abort();
+ 		return true;
+ 	}
+@@ -1492,6 +1513,8 @@ function resolved$1(id) {
  }
  async function findSlides(userCwd, slidesDir) {
  	const abs = path.resolve(userCwd, slidesDir);
@@ -231,7 +176,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  	if (!existsSync(abs)) return [];
  	return (await fg("*/index.{tsx,jsx,ts,js}", {
  		cwd: abs,
-@@ -3025,6 +3073,12 @@ async function findSlides(userCwd, slidesDir) {
+@@ -1500,6 +1523,12 @@ async function findSlides(userCwd, slidesDir) {
  	})).sort();
  }
  function toId(absFile, slidesRoot) {
@@ -244,7 +189,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  	return path.relative(slidesRoot, absFile).split(path.sep)[0];
  }
  const META_THEME_RE = /(?:^|[\s,{])theme\s*:\s*['"]([^'"]+)['"]/;
-@@ -3139,7 +3193,18 @@ function openSlidePlugin(opts) {
+@@ -1614,7 +1643,18 @@ function openSlidePlugin(opts) {
  	const slidesRoot = path.resolve(userCwd, slidesDir);
  	const manifestPath = foldersManifestPath(slidesRoot);
  	let isDev = false;
@@ -264,7 +209,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  		const rel = path.relative(slidesRoot, p);
  		if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
  		const parts = rel.split(path.sep);
-@@ -3147,28 +3212,12 @@ function openSlidePlugin(opts) {
+@@ -1622,28 +1662,12 @@ function openSlidePlugin(opts) {
  		if (!/^index\.(tsx|jsx|ts|js)$/.test(parts[1])) return null;
  		return parts[0];
  	};
@@ -295,7 +240,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  		},
  		resolveId(id) {
  			if (id === SLIDES_VMOD) return resolved$1(SLIDES_VMOD);
-@@ -3200,6 +3249,7 @@ function openSlidePlugin(opts) {
+@@ -1675,6 +1699,7 @@ function openSlidePlugin(opts) {
  				const resolvedConfig = {
  					...config,
  					build: buildResolved,
@@ -303,7 +248,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  					version: coreVersion
  				};
  				return `export default ${JSON.stringify(resolvedConfig)};\n`;
-@@ -3211,17 +3261,42 @@ function openSlidePlugin(opts) {
+@@ -1686,17 +1711,42 @@ function openSlidePlugin(opts) {
  			return null;
  		},
  		handleHotUpdate(ctx) {
@@ -350,7 +295,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  				reloadTimer = setTimeout(() => {
  					reloadTimer = null;
  					const mod = server.moduleGraph.getModuleById(resolved$1(SLIDES_VMOD));
-@@ -3230,15 +3305,44 @@ function openSlidePlugin(opts) {
+@@ -1705,15 +1755,44 @@ function openSlidePlugin(opts) {
  				}, 150);
  			};
  			if (existsSync(slidesRoot)) server.watcher.add(slidesRoot);
@@ -383,12 +328,12 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
 +				});
 +			}
  			server.watcher.on("add", (p) => {
--				if (isSlideEntry(p)) reload();
-+				if (!isDisposed && isSlideEntry(p)) reload();
+-				if (isSlideEntry(p) && !hasRecentWrite(p)) reload();
++				if (!isDisposed && isSlideEntry(p) && !hasRecentWrite(p)) reload();
  			});
  			server.watcher.on("unlink", (p) => {
--				if (isSlideEntry(p)) reload();
-+				if (!isDisposed && isSlideEntry(p)) reload();
+-				if (isSlideEntry(p) && !hasRecentWrite(p)) reload();
++				if (!isDisposed && isSlideEntry(p) && !hasRecentWrite(p)) reload();
  			});
  			let foldersTimer = null;
  			const invalidateFolders = () => {
@@ -398,7 +343,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  				foldersTimer = setTimeout(() => {
  					foldersTimer = null;
  					const mod = server.moduleGraph.getModuleById(resolved$1(FOLDERS_VMOD));
-@@ -3255,6 +3359,18 @@ function openSlidePlugin(opts) {
+@@ -1730,6 +1809,18 @@ function openSlidePlugin(opts) {
  			server.watcher.on("unlink", (p) => {
  				if (p === manifestPath) invalidateFolders();
  			});
@@ -417,7 +362,309 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  		}
  	};
  }
-@@ -3483,6 +3599,16 @@ function resolveRuntimeAssetRoots() {
+@@ -1769,7 +1860,7 @@ function parseContext(raw) {
+ 	}
+ 	return ctx;
+ }
+-const MODEL_RE = /^[\w.:[\]-]{1,80}$/;
++const MODEL_RE = /^[\w./:[\]-]{1,200}$/;
+ function parseModel(raw) {
+ 	return typeof raw === "string" && MODEL_RE.test(raw) ? raw : null;
+ }
+@@ -1841,8 +1932,37 @@ function parseTurnSettings(raw) {
+ 	return settings;
+ }
+ const AGENT_BODY_LIMIT = 1048576;
++function isAuthorizedAgentRequest(req) {
++	if (!isLoopbackRequest(req)) return false;
++	if (Object.keys(req.headers).some((name) => name === "forwarded" || name.startsWith("x-forwarded-"))) return false;
++	const site = req.headers["sec-fetch-site"];
++	if (site && site !== "same-origin" && site !== "none") return false;
++	const host = req.headers.host;
++	if (typeof host !== "string") return false;
++	try {
++		const protocol = req.socket.encrypted ? "https:" : "http:";
++		const expected = new URL(`${protocol}//${host}`);
++		if (expected.hostname !== "localhost" && expected.hostname !== "[::1]" && !/^127(?:\.\d{1,3}){3}$/.test(expected.hostname)) return false;
++		return req.headers.origin === void 0 || req.headers.origin === expected.origin;
++	} catch {
++		return false;
++	}
++}
+ function registerAgentRoutes(server, ctx) {
+-	const providers = createProviders();
++	if (!ctx.agentEnabled || (ctx.sources && !ctx.agentAdapter)) {
++		server.middlewares.use("/__agent", (req, res) => {
++			const url = new URL(req.url ?? "/", "http://local");
++			res.setHeader("cache-control", "no-store");
++			if (req.method === "GET" && url.pathname === "/status") return json(res, 200, {
++				enabled: false,
++				packageManager: "",
++				providers: []
++			});
++			return json(res, 404, { error: "agent panel disabled" });
++		});
++		return;
++	}
++	const providers = ctx.agentAdapter?.providers ?? createProviders();
+ 	const store = createSessionStore({ file: path.join(ctx.userCwd, "node_modules", ".open-slide", "agent-sessions.json") });
+ 	const streams = /* @__PURE__ */ new Set();
+ 	const broadcast = (event) => {
+@@ -1858,7 +1978,8 @@ function registerAgentRoutes(server, ctx) {
+ 		writableRoots: [ctx.slidesRoot, ctx.globalAssetsRoot],
+ 		store,
+ 		providers,
+-		onTurnEnd: (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, turn)
++		prepareTurn: ctx.agentAdapter?.prepareTurn,
++		onTurnEnd: ctx.sources ? void 0 : (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, turn)
+ 	});
+ 	store.subscribe(broadcast);
+ 	server.httpServer?.on("close", () => {
+@@ -1874,6 +1995,7 @@ function registerAgentRoutes(server, ctx) {
+ 		const segments = url.pathname.split("/").filter(Boolean);
+ 		const enabled = ctx.agentEnabled && isLoopbackRequest(req);
+ 		try {
++			if (!isAuthorizedAgentRequest(req)) return json(res, 403, { error: "Agent access requires a direct same-origin localhost request" });
+ 			if (method === "GET" && url.pathname === "/status") {
+ 				res.setHeader("cache-control", "no-store");
+ 				if (!enabled) return json(res, 200, {
+@@ -1882,7 +2004,7 @@ function registerAgentRoutes(server, ctx) {
+ 					providers: []
+ 				});
+ 				const pm = await detectPackageManager(ctx.userCwd);
+-				return json(res, 200, await agentStatus(ctx.userCwd, providers, pm));
++				return json(res, 200, ctx.agentAdapter ? await ctx.agentAdapter.status() : await agentStatus(ctx.userCwd, providers, pm));
+ 			}
+ 			if (!enabled) return json(res, 404, { error: "agent panel disabled" });
+ 			if (method === "GET" && url.pathname === "/events") {
+@@ -1901,8 +2023,9 @@ function registerAgentRoutes(server, ctx) {
+ 			if (method === "POST" && url.pathname === "/install") {
+ 				const guard = validateMutationRequest(req, { requireJsonBody: true });
+ 				if (!guard.ok) return json(res, guard.status, { error: guard.error });
++				if (ctx.agentAdapter) return json(res, 409, { error: "Manage the installed OMP CLI outside the slide workspace; SDK installation is disabled" });
+ 				const body = await readBody(req, AGENT_BODY_LIMIT);
+-				if (!isAgentProviderId(body.provider)) return json(res, 400, { error: "invalid provider" });
++				if (!isAgentProviderId(body.provider) || !Object.hasOwn(providers, body.provider)) return json(res, 400, { error: "invalid provider" });
+ 				const provider = providers[body.provider];
+ 				const pm = await detectPackageManager(ctx.userCwd);
+ 				const pkg = provider.sdkPackage;
+@@ -1922,8 +2045,9 @@ function registerAgentRoutes(server, ctx) {
+ 				const guard = validateMutationRequest(req, { requireJsonBody: true });
+ 				if (!guard.ok) return json(res, guard.status, { error: guard.error });
+ 				const body = await readBody(req, AGENT_BODY_LIMIT);
+-				if (!isAgentProviderId(body.provider)) return json(res, 400, { error: "invalid provider" });
++				if (!isAgentProviderId(body.provider) || !Object.hasOwn(providers, body.provider)) return json(res, 400, { error: "invalid provider" });
+ 				const slideId = typeof body.slideId === "string" && SLIDE_ID_RE.test(body.slideId) ? body.slideId : null;
++				if (ctx.sources && slideId && !ctx.sources.deck(slideId)) return json(res, 404, { error: "slide not registered" });
+ 				return json(res, 200, store.create(body.provider, slideId));
+ 			}
+ 			if (segments[0] === "sessions" && segments[1]) {
+@@ -1995,21 +2119,21 @@ const SKIP_KEYS = /* @__PURE__ */ new Set([
+ ]);
+ function walk(ast, visit, accept) {
+ 	let stopped = false;
+-	const recurse = (node) => {
++	const recurse = (node, parent = null, grandparent = null) => {
+ 		if (stopped || !node || typeof node !== "object") return;
+ 		if (Array.isArray(node)) {
+-			for (const c of node) recurse(c);
++			for (const c of node) recurse(c, parent, grandparent);
+ 			return;
+ 		}
+ 		const n = node;
+ 		if (typeof n.type !== "string") return;
+-		if (accept(n) && visit(n) === "stop") {
++		if (accept(n) && visit(n, parent, grandparent) === "stop") {
+ 			stopped = true;
+ 			return;
+ 		}
+ 		for (const key of Object.keys(n)) {
+ 			if (SKIP_KEYS.has(key)) continue;
+-			recurse(n[key]);
++			recurse(n[key], n, parent);
+ 		}
+ 	};
+ 	recurse(ast);
+@@ -3106,7 +3230,11 @@ function findAssetUsages(source, assetPath) {
+ 	if (!ast) return 0;
+ 	const target = findImports$1(ast).find((imp) => imp.source === assetPath && imp.defaultIdent);
+ 	if (!target?.defaultIdent) return 0;
+-	return collectImgSrcUses(ast, target.defaultIdent).length;
++	let count = 0;
++	walkAll(ast, (node, parent, grandparent) => {
++		if (t.isIdentifier(node) && node.name === target.defaultIdent && parent && t.isReferenced(node, parent, grandparent)) count++;
++	});
++	return count;
+ }
+ function findReferencedAssets(source, assetPaths) {
+ 	const referenced = /* @__PURE__ */ new Set();
+@@ -3115,19 +3243,16 @@ function findReferencedAssets(source, assetPaths) {
+ 	if (!ast) return referenced;
+ 	const wanted = new Set(assetPaths);
+ 	const identToPath = /* @__PURE__ */ new Map();
+-	const importLocals = /* @__PURE__ */ new Set();
+ 	for (const imp of findImports$1(ast)) {
+ 		if (!imp.defaultIdent) continue;
+ 		if (!wanted.has(imp.source)) continue;
+ 		identToPath.set(imp.defaultIdent, imp.source);
+-		for (const spec of imp.node.specifiers) if (t.isImportDefaultSpecifier(spec) && spec.local.name === imp.defaultIdent) importLocals.add(spec.local);
+ 	}
+ 	if (identToPath.size === 0) return referenced;
+-	walkAll(ast, (n) => {
+-		if (!t.isIdentifier(n)) return;
++	walkAll(ast, (n, parent, grandparent) => {
++		if (!t.isIdentifier(n) || !parent || !t.isReferenced(n, parent, grandparent)) return;
+ 		const p = identToPath.get(n.name);
+ 		if (!p) return;
+-		if (importLocals.has(n)) return;
+ 		referenced.add(p);
+ 	});
+ 	return referenced;
+@@ -3234,10 +3359,14 @@ function resolveAssetsDir(slidesRoot, slideId) {
+ 	return path.join(slideDir, "assets");
+ }
+ function resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope) {
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) return registry.assetsDir(scope);
+ 	if (scope === "@global") return globalAssetsRoot;
+ 	return resolveAssetsDir(slidesRoot, scope);
+ }
+ function resolveScopedAssetFile(slidesRoot, globalAssetsRoot, scope, filename) {
++	const registry = sourceRegistryFor(slidesRoot);
++	if (registry) return validateAssetName(filename) ? registry.assetFile(scope, filename) : null;
+ 	const assetsDir = resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope);
+ 	if (!assetsDir) return null;
+ 	if (!validateAssetName(filename)) return null;
+@@ -3262,7 +3391,8 @@ function registerAssetRoutes(server, ctx) {
+ 				const isGlobal = scope === GLOBAL_SCOPE;
+ 				const assetPath = isGlobal ? `@assets/${filename}` : `./assets/${filename}`;
+ 				let slideIds;
+-				if (isGlobal) try {
++				if (isGlobal && ctx.sources) slideIds = ctx.sources.list().map((deck) => deck.id);
++				else if (isGlobal) try {
+ 					slideIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
+ 				} catch {
+ 					slideIds = [];
+@@ -3310,7 +3440,9 @@ function registerAssetRoutes(server, ctx) {
+ 				const assets = [];
+ 				for (const name of entries) {
+ 					if (!validateAssetName(name)) continue;
+-					const stat = await fs.stat(path.join(scopedDir, name));
++					const assetFile = resolveScopedAssetFile(ctx.slidesRoot, ctx.globalAssetsRoot, slideId, name);
++					if (!assetFile) continue;
++					const stat = await fs.stat(assetFile);
+ 					if (!stat.isFile()) continue;
+ 					assets.push({
+ 						name,
+@@ -3326,7 +3458,8 @@ function registerAssetRoutes(server, ctx) {
+ 				if (assets.length > 0) {
+ 					const isGlobal = slideId === GLOBAL_SCOPE;
+ 					let scanIds;
+-					if (isGlobal) try {
++					if (isGlobal && ctx.sources) scanIds = ctx.sources.list().map((deck) => deck.id);
++					else if (isGlobal) try {
+ 						scanIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
+ 					} catch {
+ 						scanIds = [];
+@@ -4092,6 +4225,7 @@ function registerSlideRoutes(server, ctx) {
+ 			if (url.pathname === "/" && method === "POST") {
+ 				const requestCheck = validateMutationRequest(req);
+ 				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
++				if (ctx.sources) return json(res, 409, { error: "Create decks through scripts/sources.mjs with an explicit source owner" });
+ 				const created = await createBlankSlideDir(ctx.slidesRoot);
+ 				if (!created.ok) return json(res, created.status, { error: created.error });
+ 				recordWrite(created.file);
+@@ -4171,13 +4305,13 @@ function registerSlideRoutes(server, ctx) {
+ 				if (!SLIDE_ID_RE.test(slideId)) return json(res, 400, { error: "invalid slideId" });
+ 				const body = await readBody(req);
+ 				if (body.newId !== void 0 && typeof body.newId !== "string") return json(res, 400, { error: "invalid newId" });
+-				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId);
++				if (body.source !== void 0 && typeof body.source !== "string") return json(res, 400, { error: "invalid destination source" });
++				const duplicated = await duplicateSlideDir(ctx.slidesRoot, slideId, body.newId, body.source);
+ 				if (!duplicated.ok) return json(res, duplicated.status, { error: duplicated.error });
+ 				const manifest = await readManifest(ctx.manifestPath);
+ 				const folderId = manifest.assignments[slideId];
+ 				if (folderId) {
+-					manifest.assignments[duplicated.slideId] = folderId;
+-					await writeManifest(ctx.manifestPath, manifest);
++					await writeManifest(ctx.manifestPath, { ...manifest, assignments: { ...manifest.assignments, [duplicated.slideId]: folderId } });
+ 				}
+ 				return json(res, 200, {
+ 					ok: true,
+@@ -4215,6 +4349,14 @@ function registerSlideRoutes(server, ctx) {
+ 			if (method === "DELETE") {
+ 				const requestCheck = validateMutationRequest(req);
+ 				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
++				if (ctx.sources) {
++					const mode = url.searchParams.get("mode");
++					if (!ctx.sources.deck(slideId)) return json(res, 404, { error: "slide not registered" });
++					if (mode === "unregister") await ctx.sources.unregister(slideId);
++					else if (mode === "delete-content") await ctx.sources.deleteContent(slideId);
++					else return json(res, 400, { error: "Choose unregister or delete-content explicitly" });
++					return json(res, 200, { ok: true, removed: mode });
++				}
+ 				if (!await rmSlideDir(ctx.slidesRoot, slideId)) return json(res, 404, { error: "slide not found" });
+ 				const manifest = await readManifest(ctx.manifestPath);
+ 				delete manifest.assignments[slideId];
+@@ -4289,11 +4431,23 @@ function registerWatchers(server, ctx) {
+ 			});
+ 			return;
+ 		}
+-		if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
+-		const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
+-		if (parts.length < 3 || parts[1] !== "assets") return;
+-		const slideId = parts[0];
+-		if (!SLIDE_ID_RE.test(slideId)) return;
++		let slideId;
++		if (ctx.sources) {
++			try {
++				slideId = ctx.sources.idForPath(p);
++				const deck = slideId ? ctx.sources.deck(slideId) : null;
++				if (!deck || ![path.join(deck.root, "assets"), path.join(deck.mountPath, "assets")].some((root) => p.startsWith(root + path.sep))) return;
++			} catch (error) {
++				reportSourceError(server, error);
++				return;
++			}
++		} else {
++			if (!p.startsWith(ctx.slidesRoot + path.sep)) return;
++			const parts = p.slice(ctx.slidesRoot.length + 1).split(path.sep);
++			if (parts.length < 3 || parts[1] !== "assets") return;
++			slideId = parts[0];
++			if (!SLIDE_ID_RE.test(slideId)) return;
++		}
+ 		server.ws.send({
+ 			type: "custom",
+ 			event: "open-slide:assets-changed",
+@@ -4372,7 +4526,17 @@ function currentPlugin(opts) {
+ 					const pageIndex = Math.max(0, Math.min(totalPages - 1, rawIndex));
+ 					const slideTitle = typeof raw.slideTitle === "string" ? raw.slideTitle : raw.slideId;
+ 					const view = raw.view === "assets" ? "assets" : "slides";
+-					const pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
++					const registry = sourceRegistryFor(path.resolve(userCwd, slidesDir));
++					let pagePath = path.join(slidesDir, raw.slideId, "index.tsx").split(path.sep).join("/");
++					if (registry) {
++						try {
++							pagePath = registry.entry(raw.slideId);
++						} catch (error) {
++							reportSourceError(server, error);
++							return;
++						}
++					}
++					if (!pagePath) return;
+ 					if (cached?.slideId !== raw.slideId || cached?.pageIndex !== pageIndex) next.selection = null;
+ 					next.slideId = raw.slideId;
+ 					next.pageIndex = pageIndex;
+@@ -4822,7 +4986,8 @@ function locTagsPlugin(opts) {
+ 		apply: "serve",
+ 		enforce: "pre",
+ 		transform(code, id) {
+-			if (!isSlideSourceFile(id, slidesRoot)) return null;
++			const registry = sourceRegistryFor(slidesRoot);
++			if (registry ? !id.split(/[?#]/)[0].endsWith(".tsx") || !registry.idForPath(id) : !isSlideSourceFile(id, slidesRoot)) return null;
+ 			const next = injectLocTags(code);
+ 			if (next === null) return null;
+ 			return {
+@@ -5187,6 +5352,16 @@ function resolveRuntimeAssetRoots() {
  	} catch {}
  	return roots;
  }
@@ -434,12 +681,13 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  async function createViteConfig(opts) {
  	const userCwd = path.resolve(opts.userCwd);
  	const config = opts.config ?? await loadUserConfig(userCwd);
-@@ -3492,6 +3618,12 @@ async function createViteConfig(opts) {
+@@ -5196,6 +5371,13 @@ async function createViteConfig(opts) {
  	const slidesAbs = path.resolve(userCwd, slidesDir);
  	const themesAbs = path.resolve(userCwd, themesDir);
  	const assetsAbs = path.resolve(userCwd, assetsDir);
 +	const sourcesModule = path.join(userCwd, "open-slide.sources.mjs");
-+	const sources = existsSync(sourcesModule) ? (await import(pathToFileURL(sourcesModule).href)).default : null;
++	const sourceAdapter = existsSync(sourcesModule) ? await import(pathToFileURL(sourcesModule).href) : null;
++	const sources = sourceAdapter?.default ?? null;
 +	if (sources) {
 +		await sources.reload();
 +		registerSourceRegistry(slidesAbs, sources);
@@ -447,7 +695,7 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  	return {
  		base: config.base ?? "/",
  		root: APP_ROOT,
-@@ -3513,7 +3645,7 @@ async function createViteConfig(opts) {
+@@ -5217,13 +5399,14 @@ async function createViteConfig(opts) {
  				userCwd,
  				config
  			}),
@@ -456,7 +704,15 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  			apiPlugin({
  				userCwd,
  				slidesDir,
-@@ -3531,11 +3663,12 @@ async function createViteConfig(opts) {
+ 				assetsDir,
+ 				coreVersion: CORE_VERSION,
+-				agentEnabled: config.agent?.enabled ?? true
++				agentEnabled: config.agent?.enabled ?? true,
++				agentAdapter: sourceAdapter?.agent ?? null
+ 			}),
+ 			notesPlugin({
+ 				userCwd,
+@@ -5236,11 +5419,12 @@ async function createViteConfig(opts) {
  			serverInfoPlugin({ userCwd })
  		],
  		resolve: {
@@ -474,10 +730,37 @@ index 6674740675019f86a70616d25d83ffc7e78932b3..ad88048a813a2d2a3de8b2e375651868
  		},
  		optimizeDeps: {
  			entries: [path.join(APP_ROOT, "main.tsx")],
-diff --git a/dist/update-CPBitJQq.js b/dist/update-CPBitJQq.js
-index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e912cb995c5 100644
---- a/dist/update-CPBitJQq.js
-+++ b/dist/update-CPBitJQq.js
+@@ -5272,14 +5456,18 @@ async function createViteConfig(opts) {
+ 		server: {
+ 			port: config.port ?? 5173,
+ 			...config.allowedHosts !== void 0 ? { allowedHosts: config.allowedHosts } : {},
+-			fs: { allow: [
+-				APP_ROOT,
+-				...RUNTIME_ASSET_ROOTS,
+-				userCwd,
+-				slidesAbs,
+-				themesAbs,
+-				assetsAbs
+-			] }
++			// Preserve Vite's default deny patterns and keep runtime metadata private.
++			fs: {
++				deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/node_modules/.open-slide/**"],
++				allow: [
++					APP_ROOT,
++					...RUNTIME_ASSET_ROOTS,
++					userCwd,
++					slidesAbs,
++					themesAbs,
++					assetsAbs
++				]
++			}
+ 		},
+ 		build: {
+ 			outDir: path.resolve(userCwd, "dist"),
+diff --git a/dist/update-BivdNgL3.js b/dist/update-BivdNgL3.js
+index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d7388237bf45ee 100644
+--- a/dist/update-BivdNgL3.js
++++ b/dist/update-BivdNgL3.js
 @@ -3,6 +3,15 @@ import { spawn } from "node:child_process";
  import fs from "node:fs/promises";
  import { parse } from "@babel/parser";
@@ -494,7 +777,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  //#region src/http/request-guard.ts
  function headerValue(req, name) {
  	const raw = req.headers[name.toLowerCase()];
-@@ -145,6 +154,12 @@ function readMetaTitleInSource(source) {
+@@ -149,6 +158,12 @@ function readMetaTitleInSource(source) {
  }
  async function rmSlideDir(slidesRoot, slideId) {
  	if (!SLIDE_ID_RE.test(slideId)) return false;
@@ -507,7 +790,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	const dir = path.resolve(slidesRoot, slideId);
  	if (!dir.startsWith(slidesRoot + path.sep)) return false;
  	try {
-@@ -157,12 +172,31 @@ async function rmSlideDir(slidesRoot, slideId) {
+@@ -161,12 +176,31 @@ async function rmSlideDir(slidesRoot, slideId) {
  		return false;
  	}
  }
@@ -540,7 +823,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	const root = path.resolve(slidesRoot);
  	const srcDir = path.resolve(root, slideId);
  	if (!srcDir.startsWith(root + path.sep)) return {
-@@ -172,6 +206,13 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+@@ -176,6 +210,13 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
  	};
  	try {
  		await fs.access(path.join(srcDir, "index.tsx"));
@@ -554,7 +837,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	} catch {
  		return {
  			ok: false,
-@@ -241,6 +282,7 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+@@ -245,6 +286,7 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
  	try {
  		await fs.cp(srcDir, dstDir, {
  			recursive: true,
@@ -562,7 +845,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  			errorOnExist: true,
  			force: false
  		});
-@@ -264,6 +306,8 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+@@ -368,6 +410,8 @@ async function renameSlideDir(slidesRoot, slideId, desiredId) {
  }
  function resolveSlideEntry(slidesRoot, slideId) {
  	if (!SLIDE_ID_RE.test(slideId)) return null;
@@ -571,7 +854,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	const dir = path.resolve(slidesRoot, slideId);
  	if (!dir.startsWith(slidesRoot + path.sep)) return null;
  	return path.join(dir, "index.tsx");
-@@ -614,6 +658,8 @@ function emptyManifest() {
+@@ -718,6 +762,8 @@ function emptyManifest() {
  	};
  }
  async function readManifest(file) {
@@ -580,7 +863,7 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	try {
  		const raw = await fs.readFile(file, "utf8");
  		const parsed = JSON.parse(raw);
-@@ -627,6 +673,8 @@ async function readManifest(file) {
+@@ -731,6 +777,8 @@ async function readManifest(file) {
  	}
  }
  async function writeManifest(file, manifest) {
@@ -589,21 +872,211 @@ index 9e1ddd7f091158f4286a10feed22be02591b44ba..7e6ae4a46ec735f1589f408ecc8b1e91
  	await fs.mkdir(path.dirname(file), { recursive: true });
  	await fs.writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
  }
-@@ -683,6 +731,7 @@ function makeContext(opts) {
+@@ -787,10 +835,12 @@ function makeContext(opts) {
  		userCwd,
  		slidesDir,
  		slidesRoot,
 +		sources: sourceRegistryFor(slidesRoot),
  		globalAssetsRoot: path.resolve(userCwd, assetsDir),
  		manifestPath: foldersManifestPath(slidesRoot),
- 		coreVersion: opts.coreVersion
-@@ -903,3 +952,4 @@ function registerUpdateRoutes(server, ctx) {
+ 		coreVersion: opts.coreVersion,
+-		agentEnabled: opts.agentEnabled
++		agentEnabled: opts.agentEnabled,
++		agentAdapter: opts.agentAdapter
+ 	};
  }
- //#endregion
- export { reorderDefaultExportPagesInSource as C, updateMetaTitleInSource as D, rmSlideDir as E, validateSlideName as O, removePageFromDefaultExportInSource as S, resolveSlideEntry as T, SLIDE_ID_RE as _, readBody as a, duplicateSlideDir as b, FOLDER_ID_RE as c, readManifest as d, validateIcon as f, shortId as g, writeManifest as h, makeContext as i, validateMutationRequest as k, foldersManifestPath as l, validateReorder as m, registerUpdateRoutes as n, readSlideSource as o, validateName as p, json as r, resolveSlideEntryPath as s, detectPackageManager as t, newFolderId as u, duplicateNotesElementInSource as v, reorderNotesArrayInSource as w, removeNotesElementInSource as x, duplicatePageInDefaultExportInSource as y };
+ var BodyTooLargeError = class extends Error {
+@@ -1022,5 +1072,6 @@ function registerUpdateRoutes(server, ctx) {
+ 		}
+ 	});
+ }
 +export { registerSourceRegistry, sourceRegistryFor };
+ //#endregion
+ export { reorderNotesArrayInSource as A, duplicatePageInDefaultExportInSource as C, removePageFromDefaultExportInSource as D, removeNotesElementInSource as E, validateSlideName as F, isLoopbackRequest as I, validateMutationRequest as L, rmSlideDir as M, slugifyTitle as N, renameSlideDir as O, updateMetaTitleInSource as P, duplicateNotesElementInSource as S, readMetaTitleInSource as T, writeManifest as _, json as a, SLIDE_ID_RE as b, readSlideSource as c, foldersManifestPath as d, newFolderId as f, validateReorder as g, validateName as h, BodyTooLargeError as i, resolveSlideEntry as j, reorderDefaultExportPagesInSource as k, resolveSlideEntryPath as l, validateIcon as m, registerUpdateRoutes as n, makeContext as o, readManifest as p, runCommand as r, readBody as s, detectPackageManager as t, FOLDER_ID_RE as u, shortId as v, duplicateSlideDir as w, createBlankSlideDir as x, BLANK_SLIDE_TITLE as y };
+diff --git a/src/agent/provider.ts b/src/agent/provider.ts
+index 1536352376f6efc4bd42147b870b9b84292a225e..0c901217bed37dc14373be443999440b3650747a 100644
+--- a/src/agent/provider.ts
++++ b/src/agent/provider.ts
+@@ -23,6 +23,8 @@ export type ProviderRunOptions = {
+   // Directories the agent may write to without asking: the deck and asset
+   // folders. Edits anywhere else (configs, package.json) need approval.
+   writableRoots: string[];
++  // Host adapters bind opaque provider sessions to canonical source ownership.
++  workspaceKey?: string;
+   prompt: string;
+   systemPromptAppend: string;
+   resume: string | null;
+@@ -31,8 +33,8 @@ export type ProviderRunOptions = {
+   effort: AgentEffort | null;
+   signal: AbortSignal;
+   emit: (event: ProviderEvent) => void;
+-  askUser: (questions: AgentQuestion[]) => Promise<Record<string, string> | null>;
+-  requestPermission: (request: PermissionRequest) => Promise<boolean>;
++  askUser: (questions: AgentQuestion[], signal?: AbortSignal) => Promise<Record<string, string> | null>;
++  requestPermission: (request: PermissionRequest, signal?: AbortSignal) => Promise<boolean>;
+ };
+ 
+ export interface AgentProvider {
+diff --git a/src/agent/types.ts b/src/agent/types.ts
+index 0e35827484ef477b80ace13b81132973cabbea16..7968cb0f9b8aa76c6ec71dc9b5dbdc524f0262fb 100644
+--- a/src/agent/types.ts
++++ b/src/agent/types.ts
+@@ -1,4 +1,4 @@
+-export const AGENT_PROVIDER_IDS = ['claude', 'codex'] as const;
++export const AGENT_PROVIDER_IDS = ['claude', 'codex', 'omp'] as const;
+ 
+ export type AgentProviderId = (typeof AGENT_PROVIDER_IDS)[number];
+ 
+@@ -111,6 +111,7 @@ export type AgentSessionSummary = {
+ export type AgentSession = AgentSessionSummary & {
+   providerSessionId: string | null;
+   providerCheckpoint?: string | null;
++  workspaceKey?: string;
+   // Set once the oldest items were dropped to stay under the item cap.
+   trimmed?: boolean;
+   items: AgentItem[];
+@@ -143,6 +144,7 @@ export function sessionSummary(session: AgentSession): AgentSessionSummary {
+   const {
+     providerSessionId: _p,
+     providerCheckpoint: _c,
++    workspaceKey: _w,
+     trimmed: _t,
+     items: _i,
+     ...summary
+diff --git a/src/app/components/agent/agent-panel.tsx b/src/app/components/agent/agent-panel.tsx
+index aa1436662fbc253b7d2033a16cb15ffecd669990..cd3c91b0af5b846e2670da15b846a23e90fc9b95 100644
+--- a/src/app/components/agent/agent-panel.tsx
++++ b/src/app/components/agent/agent-panel.tsx
+@@ -1,3 +1,4 @@
++import runtimeConfig from 'virtual:open-slide/config';
+ import {
+   Check,
+   ChevronDown,
+@@ -102,7 +103,10 @@ export function AgentPanel({
+     async (fresh: boolean) => {
+       const current = activeId ? sessions.find((s) => s.id === activeId) : null;
+       if (!provider) throw new Error('no agent connected');
+-      if (!fresh && current && current.status !== 'running' && current.provider === provider.id) {
++      if (
++        !fresh && current && current.status !== 'running' && current.provider === provider.id &&
++        current.slideId === (contextRef.current.slideId ?? null)
++      ) {
+         return current.id;
+       }
+       const created = await createSession(provider.id, contextRef.current.slideId ?? null);
+@@ -435,7 +439,7 @@ function ModelMenu({
+         {shown && !shown.ready ? (
+           <div className="flex flex-col items-start gap-2 px-2 py-2.5">
+             <p className="text-[12px] leading-relaxed text-muted-foreground">
+-              {shown.cliFound
++              {shown.cliFound && shown.id !== 'omp'
+                 ? format(t.agent.connectInstallHint, {
+                     pkg: shown.sdkPackage,
+                     pm: status?.packageManager ?? 'npm',
+@@ -454,7 +458,7 @@ function ModelMenu({
+             </Button>
+           </div>
+         ) : shown ? (
+-          <div className="flex flex-col gap-px">
++          <div className="flex max-h-72 flex-col gap-px overflow-y-auto">
+             {shown.models.map((m) => {
+               const checked = m.id === selectedModel?.id;
+               return (
+@@ -607,18 +611,25 @@ function EmptyState({
+             onClick={onEdit}
+           />
+         )}
+-        <QuickAction
+-          icon={<Presentation />}
+-          label={t.agent.quickCreate}
+-          hint={t.agent.quickCreateHint}
+-          onClick={onCreate}
+-        />
++        {!runtimeConfig.sourceAware && (
++          <QuickAction
++            icon={<Presentation />}
++            label={t.agent.quickCreate}
++            hint={t.agent.quickCreateHint}
++            onClick={onCreate}
++          />
++        )}
+         <QuickAction
+           icon={<Palette />}
+           label={t.agent.quickTheme}
+           hint={t.agent.quickThemeHint}
+           onClick={onTheme}
+         />
++        {runtimeConfig.sourceAware && (
++          <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
++            New decks require a source owner. Use the host source CLI or the managed create-slide skill.
++          </p>
++        )}
+       </div>
+     </div>
+   );
+diff --git a/src/app/components/agent/connect-view.tsx b/src/app/components/agent/connect-view.tsx
+index 41611906aaa52a0b2f1938b97fc47e85a33c7cd9..ea1e86a4b2fda3b94765748b55930bb2bfe6dc0b 100644
+--- a/src/app/components/agent/connect-view.tsx
++++ b/src/app/components/agent/connect-view.tsx
+@@ -16,10 +16,11 @@ import { ProviderLogo } from './provider-logo';
+ const CLI_INSTALL: Record<AgentProviderId, string> = {
+   claude: 'npm install -g @anthropic-ai/claude-code',
+   codex: 'npm install -g @openai/codex',
++  omp: 'bun install -g @oh-my-pi/pi-coding-agent',
+ };
+ 
+ function needsCli(p: AgentProviderStatus): boolean {
+-  return !p.cliFound && !p.ready;
++  return !p.ready && (p.id === 'omp' || !p.cliFound);
+ }
+ 
+ export function ConnectView() {
+@@ -175,7 +176,9 @@ function ProviderCard({
+       ) : (
+         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+           {provider.ready
+-            ? `${provider.sdkPackage} v${provider.sdkVersion}`
++            ? provider.id === 'omp'
++              ? `OMP RPC · ${provider.cliVersion ?? 'installed CLI'}`
++              : `${provider.sdkPackage} v${provider.sdkVersion}`
+             : format(t.agent.connectInstallHint, { pkg: provider.sdkPackage, pm: packageManager })}
+         </p>
+       )}
+diff --git a/src/app/components/agent/provider-logo.tsx b/src/app/components/agent/provider-logo.tsx
+index a96b221f35a25702ac2c4a04c7443f3c728de824..9e3a5140908631a88389ddfab98be0f54f1b29cd 100644
+--- a/src/app/components/agent/provider-logo.tsx
++++ b/src/app/components/agent/provider-logo.tsx
+@@ -30,5 +30,12 @@ export function ProviderLogo({
+   provider,
+   ...props
+ }: { provider: AgentProviderId } & SVGProps<SVGSVGElement>) {
++  if (provider === 'omp') {
++    return (
++      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" {...props}>
++        <path d="M4 7h16M8 7v13M17 7v10q0 3 3 3" />
++      </svg>
++    );
++  }
+   return provider === 'claude' ? <ClaudeLogo {...props} /> : <OpenAILogo {...props} />;
+ }
+diff --git a/src/app/components/agent/transcript.tsx b/src/app/components/agent/transcript.tsx
+index 5e7ef98b102d541f21b2e2acf20f1446b0bfe3d2..52ec33f38c1e0c05eb617dcfafbd351821478e53 100644
+--- a/src/app/components/agent/transcript.tsx
++++ b/src/app/components/agent/transcript.tsx
+@@ -463,7 +463,7 @@ function PermissionItem({
+       <p className="text-[11.5px] text-muted-foreground">{t.agent.permissionTitle}</p>
+       <p className="mt-0.5 text-[12.5px] font-medium leading-snug">{item.title}</p>
+       {item.detail && (
+-        <pre className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-all font-mono text-[10.5px] leading-relaxed text-muted-foreground">
++        <pre className="mt-1.5 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-[10.5px] leading-relaxed text-muted-foreground">
+           {item.detail}
+         </pre>
+       )}
+diff --git a/src/app/components/note-markdown.test.tsx b/src/app/components/note-markdown.test.tsx
+deleted file mode 100644
+index 98c793d2c42222775d0f0f2f89fa49a7548bc12e..0000000000000000000000000000000000000000
 diff --git a/src/app/components/player.tsx b/src/app/components/player.tsx
-index 6814ecbc5f7d8f12e9abdcdaf1019ed619f739e1..45ca433c939fb9dfe860b4518bd38d12dc23e63c 100644
+index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde93486ae5b269 100644
 --- a/src/app/components/player.tsx
 +++ b/src/app/components/player.tsx
 @@ -19,6 +19,7 @@ import { PresentProgressBar } from './present/progress-bar';
@@ -688,7 +1161,7 @@ index 6814ecbc5f7d8f12e9abdcdaf1019ed619f739e1..45ca433c939fb9dfe860b4518bd38d12
    useEffect(() => {
      const onKey = (e: KeyboardEvent) => {
        if (isTypingTarget(e.target)) return;
-@@ -464,9 +486,3 @@ export function Player({
+@@ -463,9 +485,3 @@ export function Player({
      </div>
    );
  }
@@ -976,6 +1449,25 @@ index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee
        await Promise.all([
          'fonts' in document ? document.fonts.ready : Promise.resolve(),
          root ? waitForImages(root) : Promise.resolve(),
+diff --git a/src/app/components/thumbnail-rail-scroll.test.ts b/src/app/components/thumbnail-rail-scroll.test.ts
+deleted file mode 100644
+index 6e43f8ef8033f13d7746a31681433de712f821c1..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/agent/use-agent.ts b/src/app/lib/agent/use-agent.ts
+index 15fd96205766baede4ecf839495cee5998a1b4ed..b4e412bdfa4083651c8d201be106356ea209d9d5 100644
+--- a/src/app/lib/agent/use-agent.ts
++++ b/src/app/lib/agent/use-agent.ts
+@@ -372,7 +372,7 @@ export function autoConnect(): Promise<void> {
+   const status = state.status;
+   if (!status?.enabled) return Promise.resolve();
+   const pending = status.providers.filter(
+-    (p) => p.cliFound && !p.ready && !state.connectErrors[p.id],
++    (p) => p.id !== 'omp' && p.cliFound && !p.ready && !state.connectErrors[p.id],
+   );
+   if (pending.length === 0) return Promise.resolve();
+   autoConnecting = (async () => {
+diff --git a/src/app/lib/asset-filter.test.ts b/src/app/lib/asset-filter.test.ts
+deleted file mode 100644
+index c186dd2f2bd0658f14f0d2b8bf255edc1069ae7a..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/export-pdf.ts b/src/app/lib/export-pdf.ts
 index 7ce2b2b1f3e66db03f9ff442b4bc10e5cc10c576..da2a62ec6306ce827b428f23e6c3d7ca28e7e822 100644
 --- a/src/app/lib/export-pdf.ts
@@ -1048,6 +1540,15 @@ index 32d34ef9b83e5c5f45b29bdfdbe43f42ec0b3a18..3f32741b8aaa71621a24618a853bc95b
        await refresh();
      },
      [refresh],
+diff --git a/src/app/lib/inspector/fiber.test.ts b/src/app/lib/inspector/fiber.test.ts
+deleted file mode 100644
+index 11c2e356bd93e70fa08b14cd825c9b2b6841c6dd..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/inspector/geometry.test.ts b/src/app/lib/inspector/geometry.test.ts
+deleted file mode 100644
+index c74721b07b6c646efc5790db2b7e648dfe7aad2d..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/inspector/text-edit-timeline.test.ts b/src/app/lib/inspector/text-edit-timeline.test.ts
+deleted file mode 100644
+index f20376c35cbba00d0f85d2d7e6aa0d6d4194cd5a..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/inspector/use-comments.ts b/src/app/lib/inspector/use-comments.ts
 index 4bff779f8de47bc7bb12d93d839efe8f660bd5af..21648234485ebed6010def5ae7fb3317bd4566ab 100644
 --- a/src/app/lib/inspector/use-comments.ts
@@ -1076,6 +1577,30 @@ index 4bff779f8de47bc7bb12d93d839efe8f660bd5af..21648234485ebed6010def5ae7fb3317
  
    return { comments, error, add, update, remove };
  }
+diff --git a/src/app/lib/note-markdown.test.ts b/src/app/lib/note-markdown.test.ts
+deleted file mode 100644
+index 35348928afe5376cc0db281cb7f1f154150c4c53..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/pptx/css.test.ts b/src/app/lib/pptx/css.test.ts
+deleted file mode 100644
+index bc79a848b289863b0a97a00ba084a67e30a888f9..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/pptx/ooxml.test.ts b/src/app/lib/pptx/ooxml.test.ts
+deleted file mode 100644
+index 48eaa4fa98959bf92e55582d687fc3c784003627..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/pptx/text-lines.test.ts b/src/app/lib/pptx/text-lines.test.ts
+deleted file mode 100644
+index 36b131f0fd5f90db78e13acc0d42675a7e56172f..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/print-ready.test.ts b/src/app/lib/print-ready.test.ts
+deleted file mode 100644
+index 19f260b674f084c3be88979ef69ab9e3f0efafac..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/sdk.test.ts b/src/app/lib/sdk.test.ts
+deleted file mode 100644
+index 7149f5f893603c12a154c2abdc759d3dc729fd0b..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/transition.test.ts b/src/app/lib/transition.test.ts
+deleted file mode 100644
+index 4d4048344146126bb6b6578c19c0d35a8fea1165..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/use-document-title.test.ts b/src/app/lib/use-document-title.test.ts
+deleted file mode 100644
+index 49eee24e7ae83c9021b8876819decda234d34e28..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/use-slide-module.ts b/src/app/lib/use-slide-module.ts
 index c2c43c79711105f438da4daa18ddf1cea97e9fff..073f37945099dc075b53ddb5d89fec5512c2ceec 100644
 --- a/src/app/lib/use-slide-module.ts
@@ -1116,6 +1641,9 @@ index c2c43c79711105f438da4daa18ddf1cea97e9fff..073f37945099dc075b53ddb5d89fec55
 +    error: error?.id === slideId ? error.message : null,
 +  };
  }
+diff --git a/src/app/lib/utils.test.ts b/src/app/lib/utils.test.ts
+deleted file mode 100644
+index b65b8750ca8e4c3dd018100de6f3f4da4e02f1ce..0000000000000000000000000000000000000000
 diff --git a/src/app/routes/home-shell.tsx b/src/app/routes/home-shell.tsx
 index 270344a427df83f27995e0fe67b48654c87a38a6..d8cd614d9ce9a0bf9b93ea85260e7be7bf7704fe 100644
 --- a/src/app/routes/home-shell.tsx
@@ -1130,7 +1658,7 @@ index 270344a427df83f27995e0fe67b48654c87a38a6..d8cd614d9ce9a0bf9b93ea85260e7be7
  
  function pathToSelectedId(pathname: string, search: URLSearchParams): string {
 diff --git a/src/app/routes/home.tsx b/src/app/routes/home.tsx
-index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fdcc2c0623 100644
+index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2f4477c28 100644
 --- a/src/app/routes/home.tsx
 +++ b/src/app/routes/home.tsx
 @@ -1,3 +1,4 @@
@@ -1138,7 +1666,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
  import {
    ArrowDownAZ,
    ChevronDown,
-@@ -36,6 +37,7 @@ import { FolderIconChip, SLIDE_DND_MIME, SystemViewIcon } from '../components/si
+@@ -39,6 +40,7 @@ import { FolderIconChip, SLIDE_DND_MIME, SystemViewIcon } from '../components/si
  import { ALL_SLIDES_ID, DRAFT_ID } from '../components/sidebar/sidebar';
  import { SlideCanvas } from '../components/slide-canvas';
  import { SlidePageProvider } from '../lib/page-context';
@@ -1146,7 +1674,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
  import type { Folder, SlideModule } from '../lib/sdk';
  import { loadSlide, slideCreatedAt, slideIds } from '../lib/slides';
  import type { HomeOutletContext } from './home-shell';
-@@ -231,7 +233,7 @@ export function Home() {
+@@ -235,7 +237,7 @@ export function Home() {
                    }
                  }}
                  onMove={(folderId) => assign(id, folderId)}
@@ -1155,7 +1683,16 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
                  onTitleResolved={reportTitle}
                />
              </li>
-@@ -457,7 +459,7 @@ function SlideCard({
+@@ -326,7 +328,7 @@ function SortControl({ value, onChange }: { value: SortKey; onChange: (next: Sor
+ function useCreateDeckWithAgent() {
+   const { provider } = useAgentStatus();
+   const start = useCreateDeck();
+-  if (!provider) return null;
++  if (!provider || runtimeConfig.sourceAware) return null;
+   return { provider, start };
+ }
+ 
+@@ -493,7 +495,7 @@ function SlideCard({
    onRename: (name: string) => Promise<void> | void;
    onDuplicate: () => Promise<void> | void;
    onMove: (folderId: string | null) => Promise<void> | void;
@@ -1164,7 +1701,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
    onTitleResolved?: (id: string, title: string) => void;
  }) {
    const [slide, setSlide] = useState<SlideModule | null>(null);
-@@ -562,7 +564,7 @@ function SlideCard({
+@@ -598,7 +600,7 @@ function SlideCard({
                  </DropdownMenuItem>
                  <DropdownMenuItem onClick={() => onDuplicate()}>
                    <Copy />
@@ -1173,7 +1710,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
                  </DropdownMenuItem>
                  <DropdownMenuItem onClick={() => setDialog('move')}>
                    <FolderInput />
-@@ -570,7 +572,7 @@ function SlideCard({
+@@ -606,7 +608,7 @@ function SlideCard({
                  </DropdownMenuItem>
                  <DropdownMenuItem variant="destructive" onClick={() => setDialog('delete')}>
                    <Trash2 />
@@ -1182,7 +1719,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
                  </DropdownMenuItem>
                </DropdownMenuContent>
              </DropdownMenu>
-@@ -602,8 +604,8 @@ function SlideCard({
+@@ -638,8 +640,8 @@ function SlideCard({
          open={dialog === 'delete'}
          slideName={displayTitle}
          onOpenChange={(v) => setDialog(v ? 'delete' : null)}
@@ -1193,7 +1730,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
            setDialog(null);
          }}
        />
-@@ -811,19 +813,25 @@ function DeleteDialog({
+@@ -847,19 +849,25 @@ function DeleteDialog({
    open: boolean;
    slideName: string;
    onOpenChange: (open: boolean) => void;
@@ -1223,7 +1760,7 @@ index 21936c32750f93f852b1e52f034bcb3a1db94951..a5acccd66121c55ef511d935ba25a1fd
      } finally {
        setSubmitting(false);
      }
-@@ -833,21 +841,28 @@ function DeleteDialog({
+@@ -869,21 +877,28 @@ function DeleteDialog({
      <Dialog open={open} onOpenChange={onOpenChange}>
        <DialogContent>
          <DialogHeader>
@@ -1434,10 +1971,10 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
        <div className="flex items-center gap-6">
          <Clock />
 diff --git a/src/app/routes/slide.tsx b/src/app/routes/slide.tsx
-index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc296254ac7 100644
+index 60f030653ab78ea43ea874082be474a30edca591..e6cdb716693ec60276a827d2bda2b52aae63a263 100644
 --- a/src/app/routes/slide.tsx
 +++ b/src/app/routes/slide.tsx
-@@ -78,7 +78,8 @@ import { SlideCommandMenu } from '../components/command/slide-command-menu';
+@@ -86,7 +86,8 @@ import { SlideCommandMenu } from '../components/command/slide-command-menu';
  import { PdfProgressToast, PptxProgressToast } from '../components/export-progress-toast';
  import { NotesDrawer } from '../components/notes-drawer';
  import { OverviewGrid } from '../components/overview-grid';
@@ -1447,7 +1984,7 @@ index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc2
  import { SlideCanvas } from '../components/slide-canvas';
  import { isDeckWarmed, markDeckWarmed, SlidePreloadLayer } from '../components/slide-preload-layer';
  import { SlideTransitionLayer } from '../components/slide-transition-layer';
-@@ -92,6 +93,7 @@ import {
+@@ -100,6 +101,7 @@ import {
  } from '../lib/export-pptx';
  import { remapNotesSessionCacheAfterReorder } from '../lib/inspector/use-notes';
  import type { SlideModule } from '../lib/sdk';
@@ -1455,7 +1992,7 @@ index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc2
  import { usePrefersReducedMotion } from '../lib/use-prefers-reduced-motion';
  import { useSlideModule } from '../lib/use-slide-module';
  
-@@ -175,10 +177,16 @@ export function Slide() {
+@@ -190,10 +192,16 @@ export function Slide() {
  
    const switchPresentedSlide = useCallback(
      (id: string) => {
@@ -1472,16 +2009,16 @@ index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc2
  
    const goTo = useCallback(
      (i: number) => {
-@@ -357,7 +365,7 @@ export function Slide() {
+@@ -384,7 +392,7 @@ export function Slide() {
      return () => window.removeEventListener('keydown', onKey);
-   }, [index, goTo, playMode, slideId, overviewOpen]);
+   }, [index, goTo, playMode, slideId, overviewOpen, toggleAgent]);
  
 -  if (error) {
 +  if (error && !(playMode && lastPresentedRef.current && lastPresentedRef.current.slideId !== slideId)) {
      return (
        <div className="mx-auto max-w-3xl px-8 py-16 text-muted-foreground">
          {showSlideBrowser && (
-@@ -386,6 +394,7 @@ export function Slide() {
+@@ -413,6 +421,7 @@ export function Slide() {
        : (lastPresentedRef.current ??
          (slide && pageCount > 0 ? { slideId, slide, pages, index } : null))
      : null;
@@ -1489,7 +2026,7 @@ index 0d4fab16f0028c105fcd3a18f658fb55f8a9b706..81a407f59ce5bfd38dbd10b8c407efc2
  
    if (playMode && presented) {
      return (
-@@ -400,6 +409,12 @@ export function Slide() {
+@@ -427,6 +436,12 @@ export function Slide() {
            controls
            slideId={presented.slideId}
            onSwitchSlide={switchPresentedSlide}
@@ -1514,3 +2051,68 @@ index 2ef0115821477afc6d7d8f043f24e983e84dad89..3fad46b6d48b58d72ac25c542fcdda75
      build: {
        showSlideBrowser: boolean;
        showSlideUi: boolean;
+diff --git a/src/locale/en.ts b/src/locale/en.ts
+index 11a20ea344f82cd477ef21a06192d8a4b773d37c..315e329675465b2da1e8ee7969dacc2728995d70 100644
+--- a/src/locale/en.ts
++++ b/src/locale/en.ts
+@@ -607,7 +607,7 @@ export const en: Locale = {
+     cliFoundNoVersion: 'CLI found',
+     cliMissing: 'CLI not found on PATH',
+     cliHint: 'Install the {name} CLI and sign in once; the panel reuses its login.',
+-    needCliTitle: 'Install Claude Code or Codex first',
++    needCliTitle: 'Install a coding agent first',
+     needCliDescription:
+       'The panel drives the coding agent CLI on this machine, and none was found on your PATH. Install one, sign in once in a terminal, then check again.',
+     checkAgain: 'Check again',
+diff --git a/src/locale/es.ts b/src/locale/es.ts
+index 5b538e49a41c29e69e355e4ee09693ee30e119f0..be763954b09b800271da3fb9d0fac1350667e7d5 100644
+--- a/src/locale/es.ts
++++ b/src/locale/es.ts
+@@ -616,7 +616,7 @@ export const es: Locale = {
+     cliFoundNoVersion: 'CLI encontrada',
+     cliMissing: 'CLI no encontrada en el PATH',
+     cliHint: 'Instala la CLI de {name} e inicia sesión una vez; el panel reutiliza esa sesión.',
+-    needCliTitle: 'Instala Claude Code o Codex primero',
++    needCliTitle: 'Instala un agente de código primero',
+     needCliDescription:
+       'El panel dirige la CLI del agente de código de esta máquina y no se encontró ninguna en el PATH. Instala una, inicia sesión una vez en una terminal y vuelve a comprobar.',
+     checkAgain: 'Volver a comprobar',
+diff --git a/src/locale/ja.ts b/src/locale/ja.ts
+index 78f8dd9543e36dc5e34bcf58df15bd8c86c11835..697195665541215355c295dc9ba27675ff72a438 100644
+--- a/src/locale/ja.ts
++++ b/src/locale/ja.ts
+@@ -614,7 +614,7 @@ export const ja: Locale = {
+     cliMissing: 'PATH に CLI が見つかりません',
+     cliHint:
+       '{name} CLI をインストールして一度ログインしてください。パネルはそのログインを再利用します。',
+-    needCliTitle: '先に Claude Code か Codex をインストールしてください',
++    needCliTitle: '先にコーディングエージェントをインストールしてください',
+     needCliDescription:
+       'パネルはこのマシンのコーディングエージェント CLI を操作しますが、PATH に見つかりませんでした。どちらかをインストールしてターミナルで一度ログインし、もう一度確認してください。',
+     checkAgain: 'もう一度確認',
+diff --git a/src/locale/zh-cn.ts b/src/locale/zh-cn.ts
+index b5629e70f4cfdf98d61e7ca6207e7735ce9bd5ee..feb2a46c7222a65cd3570e9dc22df23482f53e62 100644
+--- a/src/locale/zh-cn.ts
++++ b/src/locale/zh-cn.ts
+@@ -603,7 +603,7 @@ export const zhCN: Locale = {
+     cliFoundNoVersion: '已找到 CLI',
+     cliMissing: 'PATH 中找不到 CLI',
+     cliHint: '请安装 {name} CLI 并登录一次；面板会复用它的登录状态。',
+-    needCliTitle: '请先安装 Claude Code 或 Codex',
++    needCliTitle: '请先安装 coding agent',
+     needCliDescription:
+       '面板会驱动这台电脑上的 coding agent CLI，但 PATH 中找不到任何一个。请先安装其中一个并在终端登录一次，再重新检查。',
+     checkAgain: '重新检查',
+diff --git a/src/locale/zh-tw.ts b/src/locale/zh-tw.ts
+index 2115d86bdfcb37d79cf003c5eb110ddcef5c4819..380ac8835fe7719978bb643d478317ed6967e200 100644
+--- a/src/locale/zh-tw.ts
++++ b/src/locale/zh-tw.ts
+@@ -603,7 +603,7 @@ export const zhTW: Locale = {
+     cliFoundNoVersion: '已找到 CLI',
+     cliMissing: 'PATH 中找不到 CLI',
+     cliHint: '請安裝 {name} CLI 並登入一次；面板會沿用它的登入狀態。',
+-    needCliTitle: '請先安裝 Claude Code 或 Codex',
++    needCliTitle: '請先安裝 coding agent',
+     needCliDescription:
+       '面板會操作這台電腦上的 coding agent CLI，但 PATH 中找不到任何一個。請先安裝其中一個並在終端機登入一次，再重新檢查。',
+     checkAgain: '重新檢查',

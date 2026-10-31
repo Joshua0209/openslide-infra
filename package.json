@@ -19,7 +19,7 @@
     "skills:check": "node scripts/skills.mjs --check"
   },
   "dependencies": {
-    "@open-slide/core": "2.2.0",
+    "@open-slide/core": "2.3.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8",
     "react-router-dom": "^7.18.4"
