@@ -1,78 +1,181 @@
-# OpenSlide shared local host
+# OpenSlide + Oh My Pi
 
-One installation and one localhost deck picker for NSLab, the interview resume, and virtual-human content. Deck sources remain in their own repositories. This setup does not publish a site or create source remotes.
+An [OpenSlide](https://github.com/open-slide/open-slide) workspace variant with an [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) agent panel and multi-repository deck management.
 
-## Run
+Keep presentations in their own repositories, share one runtime and dependency installation, and use your existing OMP setup from inside the slide editor. This repository contains the host integration and a maintained patch to `@open-slide/core@2.3.1`, not a separate implementation of the slide framework.
 
-Requires Node 22.12 or newer and the pinned pnpm version (Corepack).
+## What this variant adds
+
+OpenSlide supplies the React slide runtime, editor, presentation UI, and static build. This variant adds:
+
+| Feature | What changes |
+| --- | --- |
+| **OMP-powered agent panel** | Runs the installed `omp` CLI through its RPC UI protocol. Reuses OMP authentication, models, skills, and context without installing an agent SDK into the workspace. |
+| **Multiple content repositories** | A source registry brings independent deck repositories into one picker while keeping edits, notes, and deck-owned assets in their original repositories. |
+| **Owner-aware editing** | Inspector locations, asset attribution, hot reload, and agent turns resolve canonical deck paths rather than treating generated mounts as source files. |
+| **Managed global OMP skills** | Installs the five official OpenSlide skills with routing instructions for this host and checks them for version drift. |
+| **Presenter fixes** | Preserves presenter/projection pairing, deck switching, timer continuity, and timer-backed preloading when a window is hidden. |
+
+The editor is intended for trusted, local use. OMP is optional for ordinary slide editing and builds.
+
+## Quick start
+
+### 1. Install the host
+
+Requires **Node.js 22.12+** and **Corepack**. Run commands from the root of your clone:
 
 ```sh
-cd ~/openslide-infra
 corepack pnpm install --frozen-lockfile
-npm run dev
 ```
 
-Open the printed localhost URL. The homepage lists all registered decks; direct routes are `/s/<id>`. Only this host installs OpenSlide, React, and router dependencies. Do not run npm install in a content repository.
+`package.json` pins pnpm to `12.11.2`. Use the frozen pnpm install, not `npm install`, so the maintained core patch is applied. The `npm run` commands below only invoke scripts; they do not change the package manager.
 
-## Local checkout roots
+### 2. Connect your own content
 
-The committed `deck-sources.json` stores logical IDs, owners, relative deck paths, original source origins/revisions, and persistent folder assignments. Workstation checkout locations belong only in the ignored `deck-sources.local.json`:
+The checked-in `deck-sources.json` describes the original workspace, not bundled example decks. Replace it with your own source inventory before starting the host. You do not need access to the original repositories.
+
+For a minimal setup, create a separate content directory, or use an existing repository with a `slides/` directory:
+
+```sh
+mkdir -p ../my-talks/slides
+```
+
+Replace `deck-sources.json` with:
 
 ```json
 {
-  "checkouts": {
-    "nslab": "/absolute/path/to/nslab-sharing",
-    "resume": "/absolute/path/to/resume",
-    "virtual-human": "/absolute/path/to/Virtual-Human-and-Telepresence"
+  "version": 1,
+  "sources": {
+    "talks": {
+      "origin": null,
+      "revision": null,
+      "contentRoot": "slides"
+    }
+  },
+  "decks": [],
+  "folders": {
+    "folders": [],
+    "assignments": {}
   }
 }
 ```
 
-`node scripts/sources.mjs list --json` lists registered canonical paths. `node scripts/sources.mjs resolve <id> --json` identifies a deck's owner before writing. `npm run sources -- mount` validates all registrations and regenerates ignored direct-child mounts. Do not author new files in the generated `slides/` tree.
+Create `deck-sources.local.json` with the actual absolute path to that content directory:
 
-Deck content, notes, local assets, and non-runtime `references/` stay with their owner. Shared themes, scoped CSS/modules, canonical design-system sources, artwork, and fonts live here. Use literal `@assets/<filename>` for global artwork and `@slide-infra/` for shared modules. NSLab and Oasis are independent opt-in themes.
+```json
+{
+  "checkouts": {
+    "talks": "/absolute/path/to/my-talks"
+  }
+}
+```
 
-## Commands
+The local override is ignored by Git. Source keys must match the committed inventory, and checkout paths must be absolute. The host reads existing local checkouts; starting dev does not clone repositories for you. `origin: null` and `revision: null` describe a local-only source. For a source with a remote origin, record its exact 40-character Git revision.
+
+### 3. Create a deck and start the editor
+
+```sh
+node scripts/sources.mjs create --source talks --id hello --title 'Hello, OpenSlide'
+npm run dev
+```
+
+Open the printed localhost URL. The homepage is the deck picker; the example deck is available at `/s/hello`.
+
+Edit `../my-talks/slides/hello/index.tsx` in the owning content directory. Changes hot-reload in the editor. Install runtime dependencies only in this host, not in content repositories.
+
+Personal themes, artwork, fonts, and shared presentation components are not included in this repository. The generated starter deck does not require them. Supply your own shared files when adapting existing decks that import them.
+
+## Enable the OMP agent panel
+
+1. Install and configure [Oh My Pi](https://github.com/can1357/oh-my-pi) separately. The adapter requires `omp` **18.14.1 or newer** on the host process's `PATH` and checks RPC UI compatibility before connecting.
+2. Install the managed OpenSlide skills from this host:
+
+   ```sh
+   export OPENSLIDE_INFRA_HOME="$PWD"
+   npm run skills:install
+   npm run skills:check
+   ```
+
+   Keep `OPENSLIDE_INFRA_HOME` set in the environment that starts the host and any external OMP sessions if the clone is not at `~/openslide-infra`.
+3. Start or restart `npm run dev`, open a registered deck, and choose **Agent** or press **A**.
+
+The panel supports streaming responses, native questions, permission decisions, cancellation, and background-work settlement. **Default** leaves model selection to OMP; other model choices select endpoints inside OMP, not separate Claude Code or Codex agents.
+
+Each turn resolves the deck's owner and runs from its canonical directory. Resumed conversations remain bound to that deck and source workspace, including across host restarts. Create a new conversation when switching decks or changing source paths.
+
+The managed suite contains `create-slide`, `slide-authoring`, `apply-comments`, `create-theme`, and `current-slide`. The installer leaves unrelated skills alone and refuses to overwrite conflicting user-owned files. See [managed global skills](docs/global-skills.md) for ownership, profiles, backups, and drift checks. Dev checks a managed suite when present; builds and typechecking do not require OMP or install skills.
+
+### Local trust boundary
+
+- OMP runs with `--mode rpc-ui --approval-mode always-ask --no-extensions`. Ambient executable extensions are disabled; managed skills remain available.
+- Leave the panel's auto-approve toggle off for manual decisions. OMP's explicit per-tool policies still apply. See [OMP approval modes](https://github.com/can1357/oh-my-pi/blob/v18.14.1/docs/approval-mode.md).
+- **Approval is not a filesystem sandbox.** Approved shell, Eval, and delegated-agent work has your local user's authority, not access restricted to one deck.
+- Agent routes require direct same-origin localhost requests and reject forwarded/proxy headers. Local processes are trusted. This is not a remotely authenticated or multi-user agent service; do not expose the development host as one.
+- Conversation state stays under the host's ignored `node_modules/.open-slide/`, including `agent-sessions.json` and `omp-sessions/`. Vite filesystem serving denies that directory.
+
+## Work with multiple repositories
+
+`deck-sources.json` is the committed inventory of source owners, origins, revisions, deck IDs, relative directories, and picker folders. `deck-sources.local.json` maps those owners to workstation checkouts.
+
+Resolve a deck before editing or automating work:
+
+```sh
+node scripts/sources.mjs list --json
+node scripts/sources.mjs resolve hello --json
+```
+
+Other source operations:
 
 | Command | Behavior |
 | --- | --- |
-| `npm run dev` | Validate installed managed OMP skills, generate mounts, and run the local editor without project skill synchronization. |
-| `npm run typecheck` | Generate an explicit canonical source file list and typecheck every registered deck using host dependencies. |
-| `npm test` | Run disposable-fixture ownership, mutation, asset-attribution, and managed-install regressions. |
-| `npm run test:coverage` | Run the Node regression suite with coverage reporting. |
-| `npm run build` | Materialize runtime-only deck directories, typecheck, build one static site, and restore development mounts. |
-| `npm run preview` | Preview the generated static output locally. |
-| `npm run skills:install` | Install the five managed global OMP OpenSlide skills and their nested references. |
-| `npm run skills:check` | Check upstream/routing version and installed-file drift without overwriting files. |
+| `node scripts/sources.mjs register --source talks --id existing-talk --directory slides/existing-talk` | Register an existing deck in the selected source. |
+| `node scripts/sources.mjs duplicate hello --source talks --id hello-copy` | Create an independent copy in an explicit owning source. |
+| `node scripts/sources.mjs unregister hello-copy` | Remove the registration without deleting source content. |
+| `node scripts/sources.mjs delete <id> --delete-content` | Delete the registered deck's source content and remove its registration. Destructive; use deliberately. |
+| `npm run sources -- mount` | Validate registrations and regenerate development mounts. |
 
-Creation and duplication require a resolved source owner. Removing a registration does not delete content. The deck picker labels registration removal and source deletion separately; destructive operations should only be exercised on disposable fixtures while validating the integration.
+The ignored host `slides/` tree is generated, not an authoring destination. Deck content, deck-specific assets, index-aligned presenter notes, and optional non-runtime `references/` belong to the content repository. Reusable themes, components, styles, artwork, and fonts belong to the host. Use `@slide-infra/` for shared host modules and literal `@assets/` imports for global artwork when those files are provided.
 
-## Runtime maintenance
+Ownerless blank-deck creation, automatic directory renaming, and automatic agent SDK installation are disabled. Create decks through the source CLI with an explicit `--source` owner or the managed OMP workflows.
 
-The runtime is pinned to `@open-slide/core@2.3.1`, with the five managed global OMP skills refreshed from that package. The upgrade retains canonical source ownership, presenter/projection pairing, and hidden-window preloading.
+## Commands
 
-Keep the core patch, its `pnpm-workspace.yaml` registration, and the pnpm lockfile together. The patch preserves presenter/projection pairing and timer-backed hidden-window preloading, and integrates the host source registry with editing, asset scans, inspector locations, HMR, and canonical metadata. `open-slide.sources.mjs` is its optional host adapter hook; `slidesDir` remains the supported single generated root.
+Run from the host root:
 
-After updating the patch, restart the host, reload projection, and close/reopen presenter mode. Switch decks through the presenter header. The presenter follows projection's confirmed deck and preserves its timer.
+| Command | Behavior |
+| --- | --- |
+| `npm run dev` | Check managed skills when installed, generate mounts, and start the local editor. |
+| `npm run typecheck` | Generate the canonical source list and typecheck every registered deck using host dependencies. |
+| `npm test` | Run the Node regression suite for source ownership, lifecycle operations, core integration, OMP, and skills. |
+| `npm run test:coverage` | Run the suite with coverage reporting and an 80% line-coverage threshold. |
+| `npm run build` | Stage runtime-only deck files, typecheck, build a static site, and restore development mounts. |
+| `npm run preview` | Serve the static build locally. |
+| `npm run skills:install` | Install or update the five managed global OMP skills. |
+| `npm run skills:check` | Check managed skill provenance, routing version, and installed-file drift. |
 
-## OMP agent panel
+Building does not deploy anything. Publishing the static output is a separate action that can expose registered presentation content and assets.
 
-`open-slide.config.ts` enables the panel. Open a registered deck and choose **Agent** (or press **A**). `open-slide.sources.mjs` supplies the only configured provider, **Oh My Pi**, through the host-owned `lib/agent/` adapter. Hosts without this explicit adapter still fail closed.
+## Implementation and maintenance
 
-The integration targets the installed `omp/18.14.1`, checks for version 18.14.1 or newer, and probes RPC UI capabilities before reporting connected. It spawns the installed executable using [OMP's RPC UI protocol](https://github.com/can1357/oh-my-pi/blob/v18.14.1/docs/rpc.md), with protocol-v2 framing when supported. It does not import OMP's Bun SDK into Node, install an SDK, or launch the Claude Code/Codex agents. Existing OMP sign-in, model configuration, skills, and context remain available. The **Default** model choice leaves selection to OMP; the other choices select a model endpoint inside OMP, not another coding agent.
+- [`patches/@open-slide__core@2.3.1.patch`](patches/@open-slide__core@2.3.1.patch): maintained core integration and presenter fixes. Keep it, `pnpm-workspace.yaml`, and `pnpm-lock.yaml` in sync when upgrading.
+- [`open-slide.sources.mjs`](open-slide.sources.mjs): source-registry hook and named `agent` adapter export.
+- [`lib/source-registry.mjs`](lib/source-registry.mjs) and [`lib/sources/`](lib/sources/): canonical ownership, mounts, lifecycle operations, and build staging.
+- [`lib/agent/`](lib/agent/): OMP executable discovery, RPC transport, event translation, sessions, and workspace binding.
+- [`skills/amendments/`](skills/amendments/): versioned host-routing instructions appended to the official skills.
 
-Every turn resolves its deck through the registry and starts in the canonical deck directory. Resumed conversations are bound to the logical deck, owner, and canonical paths, including after restarting the host. OpenSlide history stays in host `node_modules/.open-slide/agent-sessions.json`; private OMP conversations stay in its `omp-sessions/` subdirectory. Neither is served through Vite's filesystem routes. Streaming, native questions, permissions, cancellation, and background-work settlement use the existing panel.
+After changing the core patch, restart dev, reload projection, and close/reopen presenter mode. Switch decks through the presenter header so it follows projection's confirmed deck while preserving the timer.
 
-OMP runs with `--mode rpc-ui --approval-mode always-ask --no-extensions`. Ambient executable extensions are intentionally disabled; the global OpenSlide skills are not. Native policy normally permits reads and asks before writes or execution, while existing explicit per-tool policies remain authoritative. Leave the panel's auto-approve toggle off for manual decisions. Approved shell, Eval, or delegated-agent work has the user's full authority, not deck-confined access. See [OMP approval modes](https://github.com/can1357/oh-my-pi/blob/v18.14.1/docs/approval-mode.md).
+[Migration verification](docs/migration.md) and the [original refactor plan](docs/openslide-refactor-plan.md) record the original workspace migration and checks. They are historical context, not prerequisites for a fresh setup.
 
-Agent routes accept direct same-origin localhost browser requests and reject forwarded/proxy headers. Missing-Origin requests from trusted local processes remain supported. This is a local development integration, not multi-user authentication or a remote agent service.
+## Attribution and publication
 
-Automatic SDK installation, generic blank-deck creation, and directory renaming remain disabled for registered sources. Create decks through `node scripts/sources.mjs create --source <owner> --id <id> --title '<title>'` or the managed global OMP skills. The panel and picker do not offer the ownerless blank-deck shortcut. Existing inspector, notes, duplicate, and unregister flows remain available.
+This integration builds on [OpenSlide](https://github.com/open-slide/open-slide) and [Oh My Pi](https://github.com/can1357/oh-my-pi). OpenSlide's upstream package is MIT-licensed. This repository does not currently include a top-level license for its own additions.
 
-Runtime metadata lives in this host's `node_modules/.open-slide/`, regardless of the content repository from which an OMP session starts. OMP guidance lives in `AGENTS.md` and the managed global skill suite. Non-OMP runtime users do not need OMP installed, and builds never install or check OMP skills.
+Before publishing your copy:
 
-Shared assets retain original provenance and redistribution restrictions. Local hosting is not a license grant. Public deployment, access control, remote-source credentials, and any required font licensing are deliberately outside the clarified local-host scope.
+- Choose a license for your additions and retain applicable upstream notices.
+- Review `deck-sources.json`, historical documentation, and Git history for private source URLs or presentation details. The original registry is workspace-specific.
+- Keep local checkout overrides, source checkouts, generated mounts, build output, and conversation state out of Git. These paths are ignored here.
+- Check content, artwork, and font redistribution rights separately. Local use and an upstream code license do not grant rights to presentation assets.
 
-## Migration verification
-
-See [docs/migration.md](docs/migration.md) for source ownership, preserved archives, actual route/render/HMR/presenter/export checks, global-skill verification, security review, and the local-only scope. The original cross-repository plan is retained at [docs/openslide-refactor-plan.md](docs/openslide-refactor-plan.md).
+Sharing this host's source is separate from publishing decks or exposing the local editor and agent service.
