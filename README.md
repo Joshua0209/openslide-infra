@@ -32,7 +32,7 @@ corepack pnpm install --frozen-lockfile
 
 ### 2. Connect your own content
 
-The checked-in `deck-sources.json` describes the original workspace, not bundled example decks. Replace it with your own source inventory before starting the host. You do not need access to the original repositories.
+`deck-sources.json` is a local, Git-ignored inventory. Create it before starting the host. Deck content and source checkouts are not bundled with this repository.
 
 For a minimal setup, create a separate content directory, or use an existing repository with a `slides/` directory:
 
@@ -40,7 +40,7 @@ For a minimal setup, create a separate content directory, or use an existing rep
 mkdir -p ../my-talks/slides
 ```
 
-Replace `deck-sources.json` with:
+Create `deck-sources.json` with:
 
 ```json
 {
@@ -70,7 +70,7 @@ Create `deck-sources.local.json` with the actual absolute path to that content d
 }
 ```
 
-The local override is ignored by Git. Source keys must match the committed inventory, and checkout paths must be absolute. The host reads existing local checkouts; starting dev does not clone repositories for you. `origin: null` and `revision: null` describe a local-only source. For a source with a remote origin, record its exact 40-character Git revision.
+Both registry files are ignored by Git. Source keys in the checkout overrides must match `deck-sources.json`, and checkout paths must be absolute. The host reads existing local checkouts; starting dev does not clone repositories for you. `origin: null` and `revision: null` describe a local-only source. For a source with a remote origin, record its exact 40-character Git revision.
 
 ### 3. Create a deck and start the editor
 
@@ -115,7 +115,7 @@ The managed suite contains `create-slide`, `slide-authoring`, `apply-comments`, 
 
 ## Work with multiple repositories
 
-`deck-sources.json` is the committed inventory of source owners, origins, revisions, deck IDs, relative directories, and picker folders. `deck-sources.local.json` maps those owners to workstation checkouts.
+`deck-sources.json` is the local, Git-ignored inventory of source owners, origins, revisions, deck IDs, relative directories, and picker folders. `deck-sources.local.json` maps those owners to workstation checkouts. Both files stay local.
 
 Resolve a deck before editing or automating work:
 
@@ -169,13 +169,13 @@ After changing the core patch, restart dev, reload projection, and close/reopen 
 
 ## Attribution and publication
 
-This integration builds on [OpenSlide](https://github.com/open-slide/open-slide) and [Oh My Pi](https://github.com/can1357/oh-my-pi). OpenSlide's upstream package is MIT-licensed. This repository does not currently include a top-level license for its own additions.
+This integration builds on [OpenSlide](https://github.com/open-slide/open-slide) and [Oh My Pi](https://github.com/can1357/oh-my-pi). OpenSlide's upstream package is MIT-licensed. Original additions in this repository are [MIT-licensed](LICENSE); upstream components retain their applicable notices and terms.
 
 Before publishing your copy:
 
-- Choose a license for your additions and retain applicable upstream notices.
-- Review `deck-sources.json`, historical documentation, and Git history for private source URLs or presentation details. The original registry is workspace-specific.
-- Keep local checkout overrides, source checkouts, generated mounts, build output, and conversation state out of Git. These paths are ignored here.
+- Retain this repository's MIT license and applicable upstream notices.
+- Review historical documentation and Git history for private source URLs or presentation details before sharing a copy.
+- Keep source inventories, checkout overrides, source checkouts, generated mounts, build output, and conversation state out of Git. These paths are ignored here.
 - Check content, artwork, and font redistribution rights separately. Local use and an upstream code license do not grant rights to presentation assets.
 
 Sharing this host's source is separate from publishing decks or exposing the local editor and agent service.

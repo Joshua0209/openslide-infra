@@ -12,7 +12,7 @@ The agent panel uses only the installed OMP CLI through the named `agent` export
 
 ## Source registry
 
-`deck-sources.json` is the only committed source inventory: source origins, revisions, deck IDs, relative directories, and persistent folder assignments. Local-only sources can have no remote. Never put credentials or workstation paths in it. `deck-sources.local.json` contains ignored checkout overrides. Source checkout roots are independent repositories.
+`deck-sources.json` is the local, Git-ignored source inventory: source origins, revisions, deck IDs, relative directories, and persistent folder assignments. Create it using the README setup before starting a fresh clone. Local-only sources can have no remote. Never put credentials or workstation paths in it. `deck-sources.local.json` contains ignored checkout overrides. Keep both files local. Source checkout roots are independent repositories.
 
 Resolve before every content write or lifecycle operation:
 
@@ -45,4 +45,4 @@ Read the relevant globally installed `create-slide`, `slide-authoring`, `apply-c
 
 Run the narrow relevant Node test first, then `npm test`, `npm run typecheck`, and `npm run build` when affected. Smoke the actual localhost picker, changed routes, inspector writes, HMR, asset attribution, and presenter handoff. Filesystem mutations need independent security review and disposable-fixture regression coverage. Never exercise destructive lifecycle scenarios on real decks.
 
-Keep source history in each owner repository. Do not commit authored decks, deck-owned media, checkouts, generated mounts, build output, local checkout overrides, or home-directory OMP files here. Preserve original artwork/font provenance and upstream notices; local use is not a grant of redistribution rights. Do not publish without a separate explicit access and licensing decision.
+Keep source history in each owner repository. Do not commit source inventories, authored decks, deck-owned media, checkouts, generated mounts, build output, local checkout overrides, or home-directory OMP files here. Preserve original artwork/font provenance and upstream notices; local use is not a grant of redistribution rights. Do not publish without a separate explicit access and licensing decision.
