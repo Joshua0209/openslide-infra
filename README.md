@@ -2,7 +2,7 @@
 
 An [OpenSlide](https://github.com/open-slide/open-slide) workspace variant with an [Oh My Pi (OMP)](https://github.com/can1357/oh-my-pi) agent panel and multi-repository deck management.
 
-Keep presentations in their own repositories, share one runtime and dependency installation, and use your existing OMP setup from inside the slide editor. This repository contains the host integration and a maintained patch to `@open-slide/core@2.3.1`, not a separate implementation of the slide framework.
+Keep presentations in their own repositories, share one runtime and dependency installation, and use your existing OMP setup from inside the slide editor. This repository contains the host integration and a maintained patch to `@open-slide/core@2.6.0`, not a separate implementation of the slide framework.
 
 ## What this variant adds
 
@@ -108,9 +108,9 @@ The managed suite contains `create-slide`, `slide-authoring`, `apply-comments`, 
 ### Local trust boundary
 
 - OMP runs with `--mode rpc-ui --approval-mode always-ask --no-extensions`. Ambient executable extensions are disabled; managed skills remain available.
-- Leave the panel's auto-approve toggle off for manual decisions. OMP's explicit per-tool policies still apply. See [OMP approval modes](https://github.com/can1357/oh-my-pi/blob/v18.14.1/docs/approval-mode.md).
+- Use **Supervised** for manual decisions. For OMP, only **Full access** approves requests without asking. OMP's explicit per-tool policies still apply. See [OMP approval modes](https://github.com/can1357/oh-my-pi/blob/v18.14.1/docs/approval-mode.md).
 - **Approval is not a filesystem sandbox.** Approved shell, Eval, and delegated-agent work has your local user's authority, not access restricted to one deck.
-- Agent routes require direct same-origin localhost requests and reject forwarded/proxy headers. Local processes are trusted. This is not a remotely authenticated or multi-user agent service; do not expose the development host as one.
+- Agent requests and live event subscriptions require direct same-origin localhost connections and reject forwarded/proxy headers. Local processes are trusted. This is not a remotely authenticated or multi-user agent service; do not expose the development host as one.
 - Conversation state stays under the host's ignored `node_modules/.open-slide/`, including `agent-sessions.json` and `omp-sessions/`. Vite filesystem serving denies that directory.
 
 ## Work with multiple repositories
@@ -157,7 +157,7 @@ Building does not deploy anything. Publishing the static output is a separate ac
 
 ## Implementation and maintenance
 
-- [`patches/@open-slide__core@2.3.1.patch`](patches/@open-slide__core@2.3.1.patch): maintained core integration and presenter fixes. Keep it, `pnpm-workspace.yaml`, and `pnpm-lock.yaml` in sync when upgrading.
+- [`patches/@open-slide__core@2.6.0.patch`](patches/@open-slide__core@2.6.0.patch): maintained core integration and presenter fixes. Keep it, `pnpm-workspace.yaml`, and `pnpm-lock.yaml` in sync when upgrading. In-editor package updates are disabled to preserve the patched runtime.
 - [`open-slide.sources.mjs`](open-slide.sources.mjs): source-registry hook and named `agent` adapter export.
 - [`lib/source-registry.mjs`](lib/source-registry.mjs) and [`lib/sources/`](lib/sources/): canonical ownership, mounts, lifecycle operations, and build staging.
 - [`lib/agent/`](lib/agent/): OMP executable discovery, RPC transport, event translation, sessions, and workspace binding.

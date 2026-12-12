@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import { lstat, mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -10,7 +12,7 @@ import { createViteConfig } from '@open-slide/core/vite';
 
 const hostInstallation = fileURLToPath(new URL('../', import.meta.url));
 const coreRequire = createRequire(import.meta.resolve('@open-slide/core/vite'));
-const { build, createServer } = await import(pathToFileURL(coreRequire.resolve('vite')).href);
+const { build, createServer, transformWithOxc } = await import(pathToFileURL(coreRequire.resolve('vite')).href);
 const { parse } = coreRequire('@babel/parser');
 const { traverseFast } = coreRequire('@babel/types');
 const SOURCE = `import logo from '@assets/only-external.svg';
@@ -25,10 +27,11 @@ async function writeJson(file, value) {
   await writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
 }
 
-async function prepareFiles(root, { sourceMode = 'local', agent = false, dialogFixture = false } = {}) {
+async function prepareFiles(root, { sourceMode = 'local', agent = false, dialogFixture = false, sourceDirectory = 'external' } = {}) {
   const host = path.join(root, 'host');
   const source = path.join(root, 'source');
-  const deck = path.join(source, 'slides/external');
+  const directory = `slides/${sourceDirectory}`;
+  const deck = path.join(source, directory);
   await mkdir(path.join(deck, 'assets'), { recursive: true });
   await mkdir(path.join(host, 'node_modules/@open-slide'), { recursive: true });
   await mkdir(path.join(host, 'assets'), { recursive: true });
@@ -43,7 +46,7 @@ async function prepareFiles(root, { sourceMode = 'local', agent = false, dialogF
   await writeJson(path.join(host, 'deck-sources.json'), {
     version: 1,
     sources: { fixture: { origin: null, revision: '1'.repeat(40), contentRoot: 'slides' } },
-    decks: [{ id: 'external', source: 'fixture', directory: 'slides/external' }],
+    decks: [{ id: 'external', source: 'fixture', directory }],
     folders: { folders: [], assignments: {} },
   });
   await writeJson(path.join(host, 'deck-sources.local.json'), { checkouts: { fixture: source } });
@@ -79,14 +82,14 @@ async function prepareFiles(root, { sourceMode = 'local', agent = false, dialogF
   return { host, source, deck, entry };
 }
 
-async function fixture(t, { agent = false, enabled = true, dialogFixture = false } = {}) {
+async function fixture(t, { agent = false, enabled = true, dialogFixture = false, sourceDirectory } = {}) {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'openslide-runtime-')));
   let server;
   t.after(async () => {
     await server?.close();
     await rm(root, { recursive: true, force: true });
   });
-  const files = await prepareFiles(root, { agent, dialogFixture });
+  const files = await prepareFiles(root, { agent, dialogFixture, sourceDirectory });
   const config = await createViteConfig({ userCwd: files.host, config: { slidesDir: 'slides', agent: { enabled } }, mode: 'serve' });
   server = await createServer({
     ...config,
@@ -100,6 +103,10 @@ async function fixture(t, { agent = false, enabled = true, dialogFixture = false
     ...files,
     root,
     loadRegistryModule: () => server.ssrLoadModule('virtual:open-slide/slides'),
+    get hmrUrl() {
+      return new URL(`/?token=${server.config.webSocketToken}`, this.url);
+    },
+    markHmrStream: () => server.ws.send('fixture:stream-end'),
     get url() {
       const address = server.httpServer?.address();
       return `http://127.0.0.1:${address?.port ?? initialPort}`;
@@ -186,6 +193,19 @@ test('production loading dispatches staged entries by their registered deck IDs'
   await assert.rejects(module.loadSlide('unregistered'), /Slide not found: unregistered/);
 });
 
+test('compiler diagnostics match the canonical directory when the registered ID differs', async (t) => {
+  const f = await fixture(t, { sourceDirectory: 'source-name' });
+  const { slideSourceDirs } = await f.loadRegistryModule();
+  const matcherSource = fileURLToPath(new URL('../src/app/lib/slide-errors.ts', import.meta.resolve('@open-slide/core')));
+  const { code } = await transformWithOxc(await readFile(matcherSource, 'utf8'), matcherSource);
+  const matcher = path.join(f.host, 'diagnostic-matcher.mjs');
+  await writeFile(matcher, code);
+  const { isDeckError } = await import(pathToFileURL(matcher).href);
+  const directory = slideSourceDirs?.get('external') ?? 'slides/external';
+  assert.equal(isDeckError({ id: f.entry }, directory), true);
+  assert.equal(isDeckError({ id: path.join(f.source, 'slides/source-name-other/index.tsx') }, directory), false);
+});
+
 test('blank creation cannot bypass the registered source owner workflow', async (t) => {
   const f = await fixture(t);
   const before = await readFile(path.join(f.host, 'deck-sources.json'));
@@ -194,6 +214,54 @@ test('blank creation cannot bypass the registered source owner workflow', async 
   assert.deepEqual(await readFile(path.join(f.host, 'deck-sources.json')), before);
   await assert.rejects(lstat(path.join(f.host, 'slides/untitled')), { code: 'ENOENT' });
   assert.equal((await lstat(path.join(f.host, 'slides/external'))).isSymbolicLink(), true);
+});
+
+test('the editor cannot replace the host-managed patched runtime', async (t) => {
+  const f = await fixture(t);
+  const before = await readFile(path.join(f.host, 'package.json'));
+  const check = await fetch(`${f.url}/__update-check`).then((response) => response.json());
+  assert.equal(check.outdated, false);
+  assert.equal(check.latest, null);
+  const update = await mutate(f.url, '/__update-package', 'POST', {});
+  assert.equal(update.status, 409, await update.text());
+  assert.deepEqual(await readFile(path.join(f.host, 'package.json')), before);
+});
+
+test('browser restart flushes newly created agent sessions before exiting', async (t) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), 'openslide-restart-')));
+  let child;
+  t.after(async () => {
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, 'exit', { signal: AbortSignal.timeout(3_000) });
+      child.kill();
+      await stopped;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  const { host } = await prepareFiles(root, { agent: true });
+  child = fork(path.join(host, 'node_modules/@open-slide/core/bin.js'), [
+    'dev', '--no-skills-check', '--host', '127.0.0.1', '--port', '0',
+  ], {
+    cwd: host,
+    env: { ...process.env, OPEN_SLIDE_DEV_SUPERVISED: '1' },
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  const timeout = AbortSignal.timeout(6_000);
+  const [ready] = await once(child, 'message', { signal: timeout });
+  assert.equal(ready.type, 'open-slide:listening');
+  const url = `http://127.0.0.1:${ready.port}`;
+  const created = await mutate(url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'external' });
+  const body = await created.text();
+  assert.equal(created.status, 200, body);
+  const { id } = JSON.parse(body);
+  const [exit, restarting] = await Promise.all([
+    once(child, 'exit', { signal: timeout }),
+    mutate(url, '/__restart-server', 'POST', {}),
+  ]);
+  assert.equal(restarting.status, 200, await restarting.text());
+  assert.deepEqual(exit, [52, null]);
+  const stored = JSON.parse(await readFile(path.join(host, 'node_modules/.open-slide/agent-sessions.json'), 'utf8'));
+  assert.ok(stored.sessions.some((session) => session.id === id && session.slideId === 'external'));
 });
 
 test('registered-source hosts cannot install or run the single-workspace agent', async (t) => {
@@ -226,7 +294,7 @@ test('OMP source hosts reject SDK installs, unknown providers, unregistered deck
   });
   assert.equal(crossOrigin.status, 403, await crossOrigin.text());
   assert.deepEqual(await readFile(path.join(f.host, 'package.json')), before);
-  assert.deepEqual(await fetch(`${f.url}/__agent/sessions`).then((r) => r.json()), { sessions: [] });
+  assert.deepEqual((await fetch(`${f.url}/__agent/sessions`).then((r) => r.json())).sessions, []);
 });
 
 test('explicitly disabling OMP leaves no agent persistence behind', async (t) => {
@@ -242,7 +310,7 @@ test('explicitly disabling OMP leaves no agent persistence behind', async (t) =>
 test('other localhost origins cannot read agent history or bypass mutation guards with forwarded headers', async (t) => {
   const f = await fixture(t, { agent: true });
   const otherOrigin = 'http://127.0.0.1:1';
-  for (const route of ['/status', '/sessions', '/events']) {
+  for (const route of ['/status', '/sessions']) {
     const response = await fetch(`${f.url}/__agent${route}`, { headers: { origin: otherOrigin } });
     assert.equal(response.status, 403, await response.text());
   }
@@ -264,6 +332,40 @@ test('other localhost origins cannot read agent history or bypass mutation guard
   assert.deepEqual(sessions.sessions.map((s) => [s.provider, s.slideId]), [['omp', 'external']]);
 });
 
+test('agent events reach only direct same-origin localhost HMR connections', async (t) => {
+  const f = await fixture(t, { agent: true });
+  const connections = [
+    { origin: f.url },
+    { origin: 'http://127.0.0.1:1' },
+    { origin: f.url, 'x-forwarded-host': new URL(f.url).host },
+    {},
+  ];
+  const streams = await Promise.all(connections.map(async (headers) => {
+    const socket = new WebSocket(f.hmrUrl, { protocols: ['vite-hmr'], headers });
+    const events = new EventTarget();
+    const agentEvents = [];
+    t.after(() => socket.close());
+    socket.addEventListener('message', (message) => {
+      const { event, data } = JSON.parse(message.data);
+      if (event === 'open-slide:agent') agentEvents.push(data);
+      if (event === 'fixture:stream-end') events.dispatchEvent(new Event('end'));
+    });
+    await once(socket, 'open', { signal: AbortSignal.timeout(3_000) });
+    return { events, agentEvents };
+  }));
+
+  const response = await mutate(f.url, '/__agent/sessions', 'POST', { provider: 'omp', slideId: 'external' });
+  assert.equal(response.status, 200, await response.text());
+  const end = Promise.all(streams.map(({ events }) => once(events, 'end', { signal: AbortSignal.timeout(3_000) })));
+  f.markHmrStream();
+  await end;
+  const [direct, otherOrigin, forwarded, noOrigin] = streams.map(({ agentEvents }) => agentEvents);
+  assert.ok(direct.length > 0, 'The editor must receive updates for the new session');
+  assert.deepEqual(otherOrigin, []);
+  assert.deepEqual(forwarded, []);
+  assert.deepEqual(noOrigin, []);
+});
+
 test('raw filesystem routes cannot disclose runtime metadata or OMP transcripts', async (t) => {
   const f = await fixture(t, { agent: true });
   const privateRoot = path.join(f.host, 'node_modules/.open-slide');
@@ -274,10 +376,12 @@ test('raw filesystem routes cannot disclose runtime metadata or OMP transcripts'
     const response = await fetch(`${f.url}/@fs/${file}?raw`);
     assert.equal(response.status, 403, await response.text());
   }
-  const environmentFile = path.join(f.host, '.env.local');
-  await writeFile(environmentFile, 'PRIVATE_FIXTURE=secret');
-  const environment = await fetch(`${f.url}/@fs/${environmentFile}?raw`);
-  assert.equal(environment.status, 403, await environment.text());
+  for (const name of ['.env.local', '.npmrc', '.yarnrc.yml', 'tls.key']) {
+    const file = path.join(f.host, name);
+    await writeFile(file, 'private fixture configuration');
+    const response = await fetch(`${f.url}/@fs/${file}?raw`);
+    assert.equal(response.status, 403, await response.text());
+  }
 });
 
 test('cancelled native requests stop accepting answers while their turn continues', async (t) => {

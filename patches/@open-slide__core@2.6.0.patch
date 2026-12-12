@@ -1,11 +1,11 @@
-diff --git a/dist/config-D2Mq1vSW.js b/dist/config-D2Mq1vSW.js
-index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a64715080a90b 100644
---- a/dist/config-D2Mq1vSW.js
-+++ b/dist/config-D2Mq1vSW.js
+diff --git a/dist/config-B6HQpTXg.js b/dist/config-B6HQpTXg.js
+index f495ebe..0128b1f 100644
+--- a/dist/config-B6HQpTXg.js
++++ b/dist/config-B6HQpTXg.js
 @@ -1,5 +1,6 @@
  import { n as defaultDesign } from "./design-Cpqx7SJs.js";
- import { A as reorderNotesArrayInSource, C as duplicatePageInDefaultExportInSource, D as removePageFromDefaultExportInSource, E as removeNotesElementInSource, F as validateSlideName, I as isLoopbackRequest, L as validateMutationRequest, M as rmSlideDir, N as slugifyTitle, O as renameSlideDir, P as updateMetaTitleInSource, S as duplicateNotesElementInSource, T as readMetaTitleInSource, _ as writeManifest, a as json, b as SLIDE_ID_RE, c as readSlideSource, d as foldersManifestPath, f as newFolderId, g as validateReorder, h as validateName, i as BodyTooLargeError, j as resolveSlideEntry, k as reorderDefaultExportPagesInSource, l as resolveSlideEntryPath, m as validateIcon, n as registerUpdateRoutes, o as makeContext, p as readManifest, r as runCommand, s as readBody, t as detectPackageManager, u as FOLDER_ID_RE, v as shortId, w as duplicateSlideDir, x as createBlankSlideDir } from "./update-BivdNgL3.js";
-+import { registerSourceRegistry, sourceRegistryFor } from "./update-BivdNgL3.js";
+ import { A as renameSlideDir, C as duplicateNotesElementInSource, D as readMetaTitleInSource, E as pageLayoutOfSource, F as slugifyTitle, H as isManagedCore, I as updateMetaTitleInSource, K as isLoopbackRequest, L as validateSlideName, M as reorderNotesArrayInSource, N as resolveSlideEntry, O as removeNotesElementInSource, P as rmSlideDir, S as createBlankSlideDir, T as duplicateSlideDir, V as SHUTDOWN_GRACE_MS, _ as validateReorder, a as BodyTooLargeError, c as readBody, d as FOLDER_ID_RE, f as foldersManifestPath, g as validateName, h as validateIcon, i as registerRestartRoutes, j as reorderDefaultExportPagesInSource, k as removePageFromDefaultExportInSource, l as readSlideSource, m as readManifest, n as registerUpdateRoutes, o as json, p as newFolderId, q as validateMutationRequest, r as runCommand, s as makeContext, t as detectPackageManager, u as resolveSlideEntryPath, v as writeManifest, w as duplicatePageInDefaultExportInSource, x as SLIDE_ID_RE, y as shortId } from "./update-ZPQ9zEpw.js";
++import { registerSourceRegistry, sourceRegistryFor } from "./update-ZPQ9zEpw.js";
  import { createRequire } from "node:module";
  import path from "node:path";
  import { fileURLToPath, pathToFileURL } from "node:url";
@@ -21,7 +21,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  //#region src/editing/placeholder-id.ts
  const UNTITLED_SLIDE_ID_RE = /^untitled(-\d+)?$/;
  //#endregion
-@@ -597,7 +603,7 @@ function createClaudeProvider() {
+@@ -654,7 +660,7 @@ function createClaudeProvider() {
  }
  //#endregion
  //#region src/agent/types.ts
@@ -30,16 +30,16 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  const AGENT_EFFORTS = [
  	"minimal",
  	"low",
-@@ -613,7 +619,7 @@ function isAgentEffort(value) {
- 	return typeof value === "string" && AGENT_EFFORTS.includes(value);
+@@ -680,7 +686,7 @@ function isAgentEffort(value) {
  }
+ const AGENT_EVENT = "open-slide:agent";
  function sessionSummary(session) {
 -	const { providerSessionId: _p, providerCheckpoint: _c, trimmed: _t, items: _i, ...summary } = session;
 +	const { providerSessionId: _p, providerCheckpoint: _c, workspaceKey: _w, trimmed: _t, items: _i, ...summary } = session;
  	return summary;
  }
  //#endregion
-@@ -1115,29 +1121,36 @@ function createAgentRunner(opts) {
+@@ -1203,29 +1209,36 @@ function createAgentRunner(opts) {
  		const text = options.text.trim();
  		if (!text) throw new Error("empty prompt");
  		const provider = providers[session.provider];
@@ -80,7 +80,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		const controller = new AbortController();
  		running.set(sessionId, controller);
  		lastOptions.set(sessionId, {
-@@ -1252,12 +1265,15 @@ function createAgentRunner(opts) {
+@@ -1340,12 +1353,15 @@ function createAgentRunner(opts) {
  					return;
  			}
  		};
@@ -98,13 +98,14 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  					pending.delete(item.id);
  					store.updateItem(sessionId, item.id, "question", {
  						answers,
-@@ -1266,9 +1282,11 @@ function createAgentRunner(opts) {
+@@ -1354,10 +1370,12 @@ function createAgentRunner(opts) {
  					resolve(answers);
  				}
  			});
 +			requestSignal?.addEventListener("abort", cancel, { once: true });
 +			if (requestSignal?.aborted) cancel();
  		});
+ 		const permissionMode = options.permissionMode ?? "auto";
 -		const requestPermission = (request) => new Promise((resolve) => {
 -			if (controller.signal.aborted) return resolve(false);
 +		const requestPermission = (request, requestSignal) => new Promise((resolve) => {
@@ -112,10 +113,14 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			const item = store.appendItem(sessionId, {
  				kind: "permission",
  				id: newId("p"),
-@@ -1279,17 +1297,23 @@ function createAgentRunner(opts) {
- 				status: options.autoApprove ? "allowed" : "pending"
+@@ -1365,19 +1383,26 @@ function createAgentRunner(opts) {
+ 				tool: request.tool,
+ 				title: request.title,
+ 				detail: request.detail,
+-				status: "pending"
++				status: permissionMode === "fullAccess" ? "allowed" : "pending"
  			});
- 			if (options.autoApprove) return resolve(true);
++			if (permissionMode === "fullAccess") return resolve(true);
 +			const cancel = () => pending.get(item.id)?.resolve(false);
  			pending.set(item.id, {
 +				sessionId,
@@ -136,13 +141,13 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			if (!store.get(sessionId)) return;
  			for (const id of openText) store.updateItem(sessionId, id, "assistant", { streaming: false });
  			for (const id of openTools) store.updateItem(sessionId, id, "tool", { status: "error" });
-@@ -1309,12 +1333,13 @@ function createAgentRunner(opts) {
+@@ -1398,12 +1423,13 @@ function createAgentRunner(opts) {
  				console.error("[open-slide] agent turn-end handler failed:", err);
  			});
  		};
 -		const prompt = buildTurnPrompt(promptText, context);
 +		const prompt = workspace?.prompt ?? buildTurnPrompt(promptText, context);
- 		provider.run({
+ 		const turn = provider.run({
 -			cwd: userCwd,
 -			writableRoots,
 +			cwd: workspace?.cwd ?? userCwd,
@@ -154,7 +159,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			resume: session.providerSessionId,
  			resumeAt,
  			model: options.model ?? null,
-@@ -1334,11 +1359,7 @@ function createAgentRunner(opts) {
+@@ -1426,11 +1452,7 @@ function createAgentRunner(opts) {
  	function stop(sessionId) {
  		const controller = running.get(sessionId);
  		if (!controller) return false;
@@ -167,7 +172,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		controller.abort();
  		return true;
  	}
-@@ -1492,6 +1513,8 @@ function resolved$1(id) {
+@@ -1585,6 +1607,8 @@ function resolved$1(id) {
  }
  async function findSlides(userCwd, slidesDir) {
  	const abs = path.resolve(userCwd, slidesDir);
@@ -176,7 +181,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  	if (!existsSync(abs)) return [];
  	return (await fg("*/index.{tsx,jsx,ts,js}", {
  		cwd: abs,
-@@ -1500,6 +1523,12 @@ async function findSlides(userCwd, slidesDir) {
+@@ -1593,6 +1617,12 @@ async function findSlides(userCwd, slidesDir) {
  	})).sort();
  }
  function toId(absFile, slidesRoot) {
@@ -189,7 +194,31 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  	return path.relative(slidesRoot, absFile).split(path.sep)[0];
  }
  const META_THEME_RE = /(?:^|[\s,{])theme\s*:\s*['"]([^'"]+)['"]/;
-@@ -1614,7 +1643,18 @@ function openSlidePlugin(opts) {
+@@ -1647,6 +1677,7 @@ function parseCreatedAtMs(iso) {
+ }
+ const warnedInvalidSlideIds = /* @__PURE__ */ new Set();
+ async function generateSlidesModule(files, slidesRoot, isDev) {
++	const includeSourceDirs = isDev && sourceRegistryFor(slidesRoot) !== null;
+ 	const scanned = await Promise.all(files.map(async (abs) => {
+ 		const id = toId(abs, slidesRoot);
+ 		const importPath = isDev ? `@fs/${normalizePath(abs).replace(/^\/+/, "")}` : abs;
+@@ -1654,6 +1685,7 @@ async function generateSlidesModule(files, slidesRoot, isDev) {
+ 		return {
+ 			id,
+ 			importPath,
++			directory: includeSourceDirs ? normalizePath(path.dirname(abs)) : null,
+ 			theme: meta.theme,
+ 			createdAt: parseCreatedAtMs(meta.createdAt)
+ 		};
+@@ -1675,6 +1707,7 @@ async function generateSlidesModule(files, slidesRoot, isDev) {
+ export const slideIds = ${ids};
+ export const slideThemes = ${themesJson};
+ export const slideCreatedAt = ${createdAtJson};
++export const slideSourceDirs = ${includeSourceDirs ? `new Map(${JSON.stringify(entries.map((e) => [e.id, e.directory]))})` : "null"};
+ ${isDev ? `
+ const slideImportTokens = ${importTokens};
+ if (import.meta.hot) {
+@@ -1707,7 +1740,18 @@ function openSlidePlugin(opts) {
  	const slidesRoot = path.resolve(userCwd, slidesDir);
  	const manifestPath = foldersManifestPath(slidesRoot);
  	let isDev = false;
@@ -209,7 +238,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		const rel = path.relative(slidesRoot, p);
  		if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
  		const parts = rel.split(path.sep);
-@@ -1622,28 +1662,12 @@ function openSlidePlugin(opts) {
+@@ -1715,28 +1759,12 @@ function openSlidePlugin(opts) {
  		if (!/^index\.(tsx|jsx|ts|js)$/.test(parts[1])) return null;
  		return parts[0];
  	};
@@ -240,7 +269,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		},
  		resolveId(id) {
  			if (id === SLIDES_VMOD) return resolved$1(SLIDES_VMOD);
-@@ -1675,6 +1699,7 @@ function openSlidePlugin(opts) {
+@@ -1768,6 +1796,7 @@ function openSlidePlugin(opts) {
  				const resolvedConfig = {
  					...config,
  					build: buildResolved,
@@ -248,7 +277,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  					version: coreVersion
  				};
  				return `export default ${JSON.stringify(resolvedConfig)};\n`;
-@@ -1686,17 +1711,42 @@ function openSlidePlugin(opts) {
+@@ -1779,17 +1808,42 @@ function openSlidePlugin(opts) {
  			return null;
  		},
  		handleHotUpdate(ctx) {
@@ -295,7 +324,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				reloadTimer = setTimeout(() => {
  					reloadTimer = null;
  					const mod = server.moduleGraph.getModuleById(resolved$1(SLIDES_VMOD));
-@@ -1705,15 +1755,44 @@ function openSlidePlugin(opts) {
+@@ -1798,15 +1852,44 @@ function openSlidePlugin(opts) {
  				}, 150);
  			};
  			if (existsSync(slidesRoot)) server.watcher.add(slidesRoot);
@@ -343,7 +372,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				foldersTimer = setTimeout(() => {
  					foldersTimer = null;
  					const mod = server.moduleGraph.getModuleById(resolved$1(FOLDERS_VMOD));
-@@ -1730,6 +1809,18 @@ function openSlidePlugin(opts) {
+@@ -1823,6 +1906,18 @@ function openSlidePlugin(opts) {
  			server.watcher.on("unlink", (p) => {
  				if (p === manifestPath) invalidateFolders();
  			});
@@ -362,19 +391,10 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		}
  	};
  }
-@@ -1769,7 +1860,7 @@ function parseContext(raw) {
- 	}
- 	return ctx;
+@@ -1840,10 +1935,26 @@ async function loadUserConfig(userCwd) {
  }
--const MODEL_RE = /^[\w.:[\]-]{1,80}$/;
-+const MODEL_RE = /^[\w./:[\]-]{1,200}$/;
- function parseModel(raw) {
- 	return typeof raw === "string" && MODEL_RE.test(raw) ? raw : null;
- }
-@@ -1841,8 +1932,37 @@ function parseTurnSettings(raw) {
- 	return settings;
- }
- const AGENT_BODY_LIMIT = 1048576;
+ //#endregion
+ //#region src/vite/routes/agent-events.ts
 +function isAuthorizedAgentRequest(req) {
 +	if (!isLoopbackRequest(req)) return false;
 +	if (Object.keys(req.headers).some((name) => name === "forwarded" || name.startsWith("x-forwarded-"))) return false;
@@ -391,6 +411,26 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 +		return false;
 +	}
 +}
+ function createAgentBroadcast(ws, enabled) {
+ 	const sockets = /* @__PURE__ */ new Set();
+ 	ws.on("connection", (socket, req) => {
+-		if (!enabled || !isLoopbackRequest(req)) return;
++		if (!enabled || !req.headers.origin || !isAuthorizedAgentRequest(req)) return;
+ 		sockets.add(socket);
+ 		socket.on("close", () => sockets.delete(socket));
+ 	});
+@@ -1880,7 +1991,7 @@ function parseContext(raw) {
+ 	}
+ 	return ctx;
+ }
+-const MODEL_RE = /^[\w.:[\]-]{1,80}$/;
++const MODEL_RE = /^[\w./:[\]-]{1,200}$/;
+ function parseModel(raw) {
+ 	return typeof raw === "string" && MODEL_RE.test(raw) ? raw : null;
+ }
+@@ -1956,7 +2067,20 @@ const AGENT_BODY_LIMIT = 1048576;
+ const STOP_TIMEOUT_MS = SHUTDOWN_GRACE_MS - 1e3;
+ var ClosingError = class extends Error {};
  function registerAgentRoutes(server, ctx) {
 -	const providers = createProviders();
 +	if (!ctx.agentEnabled || (ctx.sources && !ctx.agentAdapter)) {
@@ -404,23 +444,23 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 +			});
 +			return json(res, 404, { error: "agent panel disabled" });
 +		});
-+		return;
++		return async () => {};
 +	}
 +	const providers = ctx.agentAdapter?.providers ?? createProviders();
  	const store = createSessionStore({ file: path.join(ctx.userCwd, "node_modules", ".open-slide", "agent-sessions.json") });
- 	const streams = /* @__PURE__ */ new Set();
- 	const broadcast = (event) => {
-@@ -1858,7 +1978,8 @@ function registerAgentRoutes(server, ctx) {
+ 	const broadcast = createAgentBroadcast(server.ws, ctx.agentEnabled);
+ 	let closed = null;
+@@ -1965,7 +2089,8 @@ function registerAgentRoutes(server, ctx) {
  		writableRoots: [ctx.slidesRoot, ctx.globalAssetsRoot],
  		store,
  		providers,
--		onTurnEnd: (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, turn)
+-		onTurnEnd: (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, () => closed !== null, turn)
 +		prepareTurn: ctx.agentAdapter?.prepareTurn,
-+		onTurnEnd: ctx.sources ? void 0 : (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, turn)
++		onTurnEnd: ctx.sources ? void 0 : (turn) => renamePlaceholderDeck(server, ctx, store, broadcast, () => closed !== null, turn)
  	});
  	store.subscribe(broadcast);
- 	server.httpServer?.on("close", () => {
-@@ -1874,6 +1995,7 @@ function registerAgentRoutes(server, ctx) {
+ 	const close = () => {
+@@ -1990,6 +2115,7 @@ function registerAgentRoutes(server, ctx) {
  		const segments = url.pathname.split("/").filter(Boolean);
  		const enabled = ctx.agentEnabled && isLoopbackRequest(req);
  		try {
@@ -428,7 +468,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			if (method === "GET" && url.pathname === "/status") {
  				res.setHeader("cache-control", "no-store");
  				if (!enabled) return json(res, 200, {
-@@ -1882,7 +2004,7 @@ function registerAgentRoutes(server, ctx) {
+@@ -1998,16 +2124,17 @@ function registerAgentRoutes(server, ctx) {
  					providers: []
  				});
  				const pm = await detectPackageManager(ctx.userCwd);
@@ -436,22 +476,22 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 +				return json(res, 200, ctx.agentAdapter ? await ctx.agentAdapter.status() : await agentStatus(ctx.userCwd, providers, pm));
  			}
  			if (!enabled) return json(res, 404, { error: "agent panel disabled" });
- 			if (method === "GET" && url.pathname === "/events") {
-@@ -1901,8 +2023,9 @@ function registerAgentRoutes(server, ctx) {
+ 			if (method !== "GET") assertOpen();
  			if (method === "POST" && url.pathname === "/install") {
  				const guard = validateMutationRequest(req, { requireJsonBody: true });
  				if (!guard.ok) return json(res, guard.status, { error: guard.error });
 +				if (ctx.agentAdapter) return json(res, 409, { error: "Manage the installed OMP CLI outside the slide workspace; SDK installation is disabled" });
  				const body = await readBody(req, AGENT_BODY_LIMIT);
+ 				assertOpen();
 -				if (!isAgentProviderId(body.provider)) return json(res, 400, { error: "invalid provider" });
 +				if (!isAgentProviderId(body.provider) || !Object.hasOwn(providers, body.provider)) return json(res, 400, { error: "invalid provider" });
  				const provider = providers[body.provider];
  				const pm = await detectPackageManager(ctx.userCwd);
  				const pkg = provider.sdkPackage;
-@@ -1922,8 +2045,9 @@ function registerAgentRoutes(server, ctx) {
- 				const guard = validateMutationRequest(req, { requireJsonBody: true });
+@@ -2031,8 +2158,9 @@ function registerAgentRoutes(server, ctx) {
  				if (!guard.ok) return json(res, guard.status, { error: guard.error });
  				const body = await readBody(req, AGENT_BODY_LIMIT);
+ 				assertOpen();
 -				if (!isAgentProviderId(body.provider)) return json(res, 400, { error: "invalid provider" });
 +				if (!isAgentProviderId(body.provider) || !Object.hasOwn(providers, body.provider)) return json(res, 400, { error: "invalid provider" });
  				const slideId = typeof body.slideId === "string" && SLIDE_ID_RE.test(body.slideId) ? body.slideId : null;
@@ -459,7 +499,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				return json(res, 200, store.create(body.provider, slideId));
  			}
  			if (segments[0] === "sessions" && segments[1]) {
-@@ -1995,21 +2119,21 @@ const SKIP_KEYS = /* @__PURE__ */ new Set([
+@@ -2111,21 +2239,21 @@ const SKIP_KEYS = /* @__PURE__ */ new Set([
  ]);
  function walk(ast, visit, accept) {
  	let stopped = false;
@@ -485,7 +525,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		}
  	};
  	recurse(ast);
-@@ -3106,7 +3230,11 @@ function findAssetUsages(source, assetPath) {
+@@ -3255,7 +3383,11 @@ function findAssetUsages(source, assetPath) {
  	if (!ast) return 0;
  	const target = findImports$1(ast).find((imp) => imp.source === assetPath && imp.defaultIdent);
  	if (!target?.defaultIdent) return 0;
@@ -498,7 +538,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  }
  function findReferencedAssets(source, assetPaths) {
  	const referenced = /* @__PURE__ */ new Set();
-@@ -3115,19 +3243,16 @@ function findReferencedAssets(source, assetPaths) {
+@@ -3264,19 +3396,16 @@ function findReferencedAssets(source, assetPaths) {
  	if (!ast) return referenced;
  	const wanted = new Set(assetPaths);
  	const identToPath = /* @__PURE__ */ new Map();
@@ -520,7 +560,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		referenced.add(p);
  	});
  	return referenced;
-@@ -3234,10 +3359,14 @@ function resolveAssetsDir(slidesRoot, slideId) {
+@@ -3383,10 +3512,14 @@ function resolveAssetsDir(slidesRoot, slideId) {
  	return path.join(slideDir, "assets");
  }
  function resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope) {
@@ -535,7 +575,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  	const assetsDir = resolveScopedAssetsDir(slidesRoot, globalAssetsRoot, scope);
  	if (!assetsDir) return null;
  	if (!validateAssetName(filename)) return null;
-@@ -3262,7 +3391,8 @@ function registerAssetRoutes(server, ctx) {
+@@ -3411,7 +3544,8 @@ function registerAssetRoutes(server, ctx) {
  				const isGlobal = scope === GLOBAL_SCOPE;
  				const assetPath = isGlobal ? `@assets/${filename}` : `./assets/${filename}`;
  				let slideIds;
@@ -545,7 +585,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  					slideIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
  				} catch {
  					slideIds = [];
-@@ -3310,7 +3440,9 @@ function registerAssetRoutes(server, ctx) {
+@@ -3459,7 +3593,9 @@ function registerAssetRoutes(server, ctx) {
  				const assets = [];
  				for (const name of entries) {
  					if (!validateAssetName(name)) continue;
@@ -556,7 +596,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  					if (!stat.isFile()) continue;
  					assets.push({
  						name,
-@@ -3326,7 +3458,8 @@ function registerAssetRoutes(server, ctx) {
+@@ -3475,7 +3611,8 @@ function registerAssetRoutes(server, ctx) {
  				if (assets.length > 0) {
  					const isGlobal = slideId === GLOBAL_SCOPE;
  					let scanIds;
@@ -566,7 +606,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  						scanIds = (await fs.readdir(ctx.slidesRoot, { withFileTypes: true })).filter((e) => e.isDirectory() && SLIDE_ID_RE.test(e.name)).map((e) => e.name);
  					} catch {
  						scanIds = [];
-@@ -4092,6 +4225,7 @@ function registerSlideRoutes(server, ctx) {
+@@ -4247,6 +4384,7 @@ function registerSlideRoutes(server, ctx) {
  			if (url.pathname === "/" && method === "POST") {
  				const requestCheck = validateMutationRequest(req);
  				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
@@ -574,7 +614,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				const created = await createBlankSlideDir(ctx.slidesRoot);
  				if (!created.ok) return json(res, created.status, { error: created.error });
  				recordWrite(created.file);
-@@ -4171,13 +4305,13 @@ function registerSlideRoutes(server, ctx) {
+@@ -4344,13 +4482,13 @@ function registerSlideRoutes(server, ctx) {
  				if (!SLIDE_ID_RE.test(slideId)) return json(res, 400, { error: "invalid slideId" });
  				const body = await readBody(req);
  				if (body.newId !== void 0 && typeof body.newId !== "string") return json(res, 400, { error: "invalid newId" });
@@ -591,7 +631,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				}
  				return json(res, 200, {
  					ok: true,
-@@ -4215,6 +4349,14 @@ function registerSlideRoutes(server, ctx) {
+@@ -4392,6 +4530,14 @@ function registerSlideRoutes(server, ctx) {
  			if (method === "DELETE") {
  				const requestCheck = validateMutationRequest(req);
  				if (!requestCheck.ok) return json(res, requestCheck.status, { error: requestCheck.error });
@@ -606,7 +646,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  				if (!await rmSlideDir(ctx.slidesRoot, slideId)) return json(res, 404, { error: "slide not found" });
  				const manifest = await readManifest(ctx.manifestPath);
  				delete manifest.assignments[slideId];
-@@ -4289,11 +4431,23 @@ function registerWatchers(server, ctx) {
+@@ -4466,11 +4612,23 @@ function registerWatchers(server, ctx) {
  			});
  			return;
  		}
@@ -635,7 +675,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		server.ws.send({
  			type: "custom",
  			event: "open-slide:assets-changed",
-@@ -4372,7 +4526,17 @@ function currentPlugin(opts) {
+@@ -4557,7 +4715,17 @@ function currentPlugin(opts) {
  					const pageIndex = Math.max(0, Math.min(totalPages - 1, rawIndex));
  					const slideTitle = typeof raw.slideTitle === "string" ? raw.slideTitle : raw.slideId;
  					const view = raw.view === "assets" ? "assets" : "slides";
@@ -654,7 +694,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  					if (cached?.slideId !== raw.slideId || cached?.pageIndex !== pageIndex) next.selection = null;
  					next.slideId = raw.slideId;
  					next.pageIndex = pageIndex;
-@@ -4822,7 +4986,8 @@ function locTagsPlugin(opts) {
+@@ -5007,7 +5175,8 @@ function locTagsPlugin(opts) {
  		apply: "serve",
  		enforce: "pre",
  		transform(code, id) {
@@ -664,7 +704,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			const next = injectLocTags(code);
  			if (next === null) return null;
  			return {
-@@ -5187,6 +5352,16 @@ function resolveRuntimeAssetRoots() {
+@@ -5420,6 +5589,16 @@ function resolveRuntimeAssetRoots() {
  	} catch {}
  	return roots;
  }
@@ -676,12 +716,12 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 +			{ find: new RegExp(`^${name}$`), replacement: require.resolve(name) },
 +			{ find: new RegExp(`^${name}/(.+)$`), replacement: `${root}/$1` }
 +		];
-+	}).concat([{ find: /^@open-slide\/core$/, replacement: path.join(userCwd, "node_modules/@open-slide/core/dist/index.js") }]);
++	});
 +}
  async function createViteConfig(opts) {
  	const userCwd = path.resolve(opts.userCwd);
  	const config = opts.config ?? await loadUserConfig(userCwd);
-@@ -5196,6 +5371,13 @@ async function createViteConfig(opts) {
+@@ -5429,6 +5608,13 @@ async function createViteConfig(opts) {
  	const slidesAbs = path.resolve(userCwd, slidesDir);
  	const themesAbs = path.resolve(userCwd, themesDir);
  	const assetsAbs = path.resolve(userCwd, assetsDir);
@@ -693,9 +733,9 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 +		registerSourceRegistry(slidesAbs, sources);
 +	}
  	return {
- 		base: config.base ?? "/",
+ 		base: isManagedCore() ? "/" : config.base ?? "/",
  		root: APP_ROOT,
-@@ -5217,13 +5399,14 @@ async function createViteConfig(opts) {
+@@ -5450,13 +5636,14 @@ async function createViteConfig(opts) {
  				userCwd,
  				config
  			}),
@@ -712,25 +752,20 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  			}),
  			notesPlugin({
  				userCwd,
-@@ -5236,11 +5419,12 @@ async function createViteConfig(opts) {
- 			serverInfoPlugin({ userCwd })
- 		],
- 		resolve: {
--			alias: {
--				"@": APP_ROOT,
--				"@assets": assetsAbs
--			},
--			dedupe: ["react", "react-dom"]
-+			alias: [
-+				{ find: "@", replacement: APP_ROOT },
-+				{ find: "@assets", replacement: assetsAbs },
+@@ -5486,9 +5673,10 @@ async function createViteConfig(opts) {
+ 				{
+ 					find: /^@open-slide\/core\/locale$/,
+ 					replacement: path.join(PKG_ROOT, "dist", "locale", "index.js")
+-				}
++				},
 +				...sources ? [{ find: "@slide-infra", replacement: userCwd }, ...hostDependencyAliases(userCwd)] : []
-+			],
+ 			],
+-			dedupe: ["react", "react-dom"]
 +			dedupe: ["react", "react-dom", "@open-slide/core", "react-router-dom"]
  		},
  		optimizeDeps: {
  			entries: [path.join(APP_ROOT, "main.tsx")],
-@@ -5272,14 +5456,18 @@ async function createViteConfig(opts) {
+@@ -5520,14 +5708,18 @@ async function createViteConfig(opts) {
  		server: {
  			port: config.port ?? 5173,
  			...config.allowedHosts !== void 0 ? { allowedHosts: config.allowedHosts } : {},
@@ -744,7 +779,7 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
 -			] }
 +			// Preserve Vite's default deny patterns and keep runtime metadata private.
 +			fs: {
-+				deny: [".env", ".env.*", "*.{crt,pem}", "**/.git/**", "**/node_modules/.open-slide/**"],
++				deny: [".env", ".env.*", "*.{crt,pem,key,p12,pfx,cer,der}", ".npmrc", ".yarnrc.yml", "**/.git/**", "**/node_modules/.open-slide/**"],
 +				allow: [
 +					APP_ROOT,
 +					...RUNTIME_ASSET_ROOTS,
@@ -757,14 +792,26 @@ index fce239cec1d49b82da41b192be4dae71484a6cf9..d2d7ed930218a9c76f3c6fa79a3a6471
  		},
  		build: {
  			outDir: path.resolve(userCwd, "dist"),
-diff --git a/dist/update-BivdNgL3.js b/dist/update-BivdNgL3.js
-index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d7388237bf45ee 100644
---- a/dist/update-BivdNgL3.js
-+++ b/dist/update-BivdNgL3.js
+diff --git a/dist/types-DwxTa0Ox.d.ts b/dist/types-DwxTa0Ox.d.ts
+index 5e7d984..5aa82ad 100644
+--- a/dist/types-DwxTa0Ox.d.ts
++++ b/dist/types-DwxTa0Ox.d.ts
+@@ -681,6 +681,7 @@ type Locale = {
+     permissionModes: Record<AgentPermissionMode, string>;
+     permissionHints: Record<AgentPermissionMode, string>;
+     permissionHintsCodex: Record<AgentPermissionMode, string>;
++    permissionHintsOmp: Record<AgentPermissionMode, string>;
+     /** template: "{seconds}s" */
+     errorEyebrow: string;
+     statusLoading: string;
+diff --git a/dist/update-ZPQ9zEpw.js b/dist/update-ZPQ9zEpw.js
+index 758f8ce..5e132d2 100644
+--- a/dist/update-ZPQ9zEpw.js
++++ b/dist/update-ZPQ9zEpw.js
 @@ -3,6 +3,15 @@ import { spawn } from "node:child_process";
  import fs from "node:fs/promises";
+ import { createHash, randomUUID } from "node:crypto";
  import { parse } from "@babel/parser";
- import { randomUUID } from "node:crypto";
 +//#region source registry integration
 +let sourceRegistries = new Map();
 +function registerSourceRegistry(slidesRoot, registry) {
@@ -777,7 +824,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  //#region src/http/request-guard.ts
  function headerValue(req, name) {
  	const raw = req.headers[name.toLowerCase()];
-@@ -149,6 +158,12 @@ function readMetaTitleInSource(source) {
+@@ -170,6 +179,12 @@ function readMetaTitleInSource(source) {
  }
  async function rmSlideDir(slidesRoot, slideId) {
  	if (!SLIDE_ID_RE.test(slideId)) return false;
@@ -790,7 +837,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	const dir = path.resolve(slidesRoot, slideId);
  	if (!dir.startsWith(slidesRoot + path.sep)) return false;
  	try {
-@@ -161,12 +176,31 @@ async function rmSlideDir(slidesRoot, slideId) {
+@@ -182,12 +197,31 @@ async function rmSlideDir(slidesRoot, slideId) {
  		return false;
  	}
  }
@@ -823,7 +870,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	const root = path.resolve(slidesRoot);
  	const srcDir = path.resolve(root, slideId);
  	if (!srcDir.startsWith(root + path.sep)) return {
-@@ -176,6 +210,13 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+@@ -197,6 +231,13 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
  	};
  	try {
  		await fs.access(path.join(srcDir, "index.tsx"));
@@ -837,7 +884,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	} catch {
  		return {
  			ok: false,
-@@ -245,6 +286,7 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
+@@ -266,6 +307,7 @@ async function duplicateSlideDir(slidesRoot, slideId, desiredId) {
  	try {
  		await fs.cp(srcDir, dstDir, {
  			recursive: true,
@@ -845,7 +892,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  			errorOnExist: true,
  			force: false
  		});
-@@ -368,6 +410,8 @@ async function renameSlideDir(slidesRoot, slideId, desiredId) {
+@@ -389,6 +431,8 @@ async function renameSlideDir(slidesRoot, slideId, desiredId) {
  }
  function resolveSlideEntry(slidesRoot, slideId) {
  	if (!SLIDE_ID_RE.test(slideId)) return null;
@@ -854,7 +901,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	const dir = path.resolve(slidesRoot, slideId);
  	if (!dir.startsWith(slidesRoot + path.sep)) return null;
  	return path.join(dir, "index.tsx");
-@@ -718,6 +762,8 @@ function emptyManifest() {
+@@ -744,6 +788,8 @@ function emptyManifest() {
  	};
  }
  async function readManifest(file) {
@@ -863,7 +910,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	try {
  		const raw = await fs.readFile(file, "utf8");
  		const parsed = JSON.parse(raw);
-@@ -731,6 +777,8 @@ async function readManifest(file) {
+@@ -757,6 +803,8 @@ async function readManifest(file) {
  	}
  }
  async function writeManifest(file, manifest) {
@@ -872,7 +919,7 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	await fs.mkdir(path.dirname(file), { recursive: true });
  	await fs.writeFile(file, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
  }
-@@ -787,10 +835,12 @@ function makeContext(opts) {
+@@ -813,10 +861,12 @@ function makeContext(opts) {
  		userCwd,
  		slidesDir,
  		slidesRoot,
@@ -886,18 +933,166 @@ index a76813527820a6144acf23cd502b52286235836c..d9f4765d57bc503d3bee988e76d73882
  	};
  }
  var BodyTooLargeError = class extends Error {
-@@ -1022,5 +1072,6 @@ function registerUpdateRoutes(server, ctx) {
- 		}
+@@ -883,7 +933,15 @@ function registerRestartRoutes(server) {
+ 		const guard = validateMutationRequest(req);
+ 		if (!guard.ok) return json(res, guard.status, { error: guard.error });
+ 		if (!isSupervised()) return json(res, 409, { error: "dev server was not started by the open-slide CLI" });
+-		res.on("finish", () => process.exit(52));
++		res.once("finish", () => {
++			void server.close().then(
++				() => process.exit(52),
++				(error) => {
++					server.config.logger.error(`Could not close the dev server for restart: ${error instanceof Error ? error.message : String(error)}`);
++					process.exit(1);
++				}
++			);
++		});
+ 		json(res, 200, { restarting: true });
+ 	});
+ }
+@@ -1181,7 +1239,7 @@ async function runUpdate(ctx) {
+ function registerUpdateRoutes(server, ctx) {
+ 	server.middlewares.use("/__update-check", async (req, res, next) => {
+ 		if ((req.method ?? "GET") !== "GET") return next();
+-		const latest = isManagedCore() ? null : await fetchLatest(Date.now());
++		const latest = ctx.sources || isManagedCore() ? null : await fetchLatest(Date.now());
+ 		const result = {
+ 			current: ctx.coreVersion,
+ 			latest,
+@@ -1199,6 +1257,7 @@ function registerUpdateRoutes(server, ctx) {
+ 		if (method !== "POST") return next();
+ 		const guard = validateMutationRequest(req);
+ 		if (!guard.ok) return json(res, guard.status, { error: guard.error });
++		if (ctx.sources) return json(res, 409, { error: "This host pins a patched OpenSlide runtime. Update it through the host repository." });
+ 		if (isManagedCore()) return json(res, 409, { error: "open-slide is updated by the app that runs it." });
+ 		if (!isBusy(job.phase)) runUpdate(ctx);
+ 		json(res, 200, updateStatus());
+@@ -1214,5 +1273,6 @@ function registerUpdateRoutes(server, ctx) {
+ 		json(res, 200, { releases: releases ? selectReleases(releases, from, to) : null });
  	});
  }
 +export { registerSourceRegistry, sourceRegistryFor };
  //#endregion
- export { reorderNotesArrayInSource as A, duplicatePageInDefaultExportInSource as C, removePageFromDefaultExportInSource as D, removeNotesElementInSource as E, validateSlideName as F, isLoopbackRequest as I, validateMutationRequest as L, rmSlideDir as M, slugifyTitle as N, renameSlideDir as O, updateMetaTitleInSource as P, duplicateNotesElementInSource as S, readMetaTitleInSource as T, writeManifest as _, json as a, SLIDE_ID_RE as b, readSlideSource as c, foldersManifestPath as d, newFolderId as f, validateReorder as g, validateName as h, BodyTooLargeError as i, resolveSlideEntry as j, reorderDefaultExportPagesInSource as k, resolveSlideEntryPath as l, validateIcon as m, registerUpdateRoutes as n, makeContext as o, readManifest as p, runCommand as r, readBody as s, detectPackageManager as t, FOLDER_ID_RE as u, shortId as v, duplicateSlideDir as w, createBlankSlideDir as x, BLANK_SLIDE_TITLE as y };
+ export { renameSlideDir as A, DEV_SUPERVISED_ENV as B, duplicateNotesElementInSource as C, readMetaTitleInSource as D, pageLayoutOfSource as E, slugifyTitle as F, listeningPort as G, isManagedCore as H, updateMetaTitleInSource as I, isLoopbackRequest as K, validateSlideName as L, reorderNotesArrayInSource as M, resolveSlideEntry as N, removeNotesElementInSource as O, rmSlideDir as P, AGENT_MODULES_ENV as R, createBlankSlideDir as S, duplicateSlideDir as T, isSupervised as U, SHUTDOWN_GRACE_MS as V, listeningMessage as W, validateReorder as _, BodyTooLargeError as a, BLANK_SLIDE_TITLE as b, readBody as c, FOLDER_ID_RE as d, foldersManifestPath as f, validateName as g, validateIcon as h, registerRestartRoutes as i, reorderDefaultExportPagesInSource as j, removePageFromDefaultExportInSource as k, readSlideSource as l, readManifest as m, registerUpdateRoutes as n, json as o, newFolderId as p, validateMutationRequest as q, runCommand as r, makeContext as s, detectPackageManager as t, resolveSlideEntryPath as u, writeManifest as v, duplicatePageInDefaultExportInSource as w, SLIDE_ID_RE as x, shortId as y, CACHE_DIR_ENV as z };
+diff --git a/dist/zh-tw-BYLaj3Fp.js b/dist/zh-tw-BYLaj3Fp.js
+index ec813eb..43ac9f8 100644
+--- a/dist/zh-tw-BYLaj3Fp.js
++++ b/dist/zh-tw-BYLaj3Fp.js
+@@ -656,6 +656,12 @@ const en = {
+ 			auto: "Edits and runs commands inside the workspace sandbox.",
+ 			fullAccess: "Runs commands and edits with no sandbox."
+ 		},
++		permissionHintsOmp: {
++			supervised: "Asks before every command and file change.",
++			acceptEdits: "Asks before every command and file change.",
++			auto: "Asks before every command and file change.",
++			fullAccess: "Approves every OMP request without asking."
++		},
+ 		errorEyebrow: "Error",
+ 		statusLoading: "Checking agents",
+ 		disabled: "The agent panel is disabled in open-slide.config.ts.",
+@@ -669,7 +675,7 @@ const en = {
+ 		cliFoundNoVersion: "CLI found",
+ 		cliMissing: "CLI not found on PATH",
+ 		cliHint: "Install the {name} CLI and sign in once; the panel reuses its login.",
+-		needCliTitle: "Install Claude Code or Codex first",
++		needCliTitle: "Install a coding agent first",
+ 		needCliDescription: "The panel drives the coding agent CLI on this machine, and none was found on your PATH. Install one, sign in once in a terminal, then check again.",
+ 		checkAgain: "Check again",
+ 		retry: "Retry",
+@@ -1370,6 +1376,12 @@ const es = {
+ 			auto: "Edita y ejecuta comandos dentro del sandbox del espacio de trabajo.",
+ 			fullAccess: "Ejecuta comandos y ediciones sin sandbox."
+ 		},
++		permissionHintsOmp: {
++			supervised: "Pregunta antes de cada comando y cambio de archivo.",
++			acceptEdits: "Pregunta antes de cada comando y cambio de archivo.",
++			auto: "Pregunta antes de cada comando y cambio de archivo.",
++			fullAccess: "Aprueba todas las solicitudes de OMP sin preguntar."
++		},
+ 		errorEyebrow: "Error",
+ 		statusLoading: "Comprobando agentes",
+ 		disabled: "El panel del agente está desactivado en open-slide.config.ts.",
+@@ -1383,7 +1395,7 @@ const es = {
+ 		cliFoundNoVersion: "CLI encontrada",
+ 		cliMissing: "CLI no encontrada en el PATH",
+ 		cliHint: "Instala la CLI de {name} e inicia sesión una vez; el panel reutiliza esa sesión.",
+-		needCliTitle: "Instala Claude Code o Codex primero",
++		needCliTitle: "Instala un agente de código primero",
+ 		needCliDescription: "El panel dirige la CLI del agente de código de esta máquina y no se encontró ninguna en el PATH. Instala una, inicia sesión una vez en una terminal y vuelve a comprobar.",
+ 		checkAgain: "Volver a comprobar",
+ 		retry: "Reintentar",
+@@ -2084,6 +2096,12 @@ const ja = {
+ 			auto: "ワークスペースのサンドボックス内で編集とコマンドを実行します。",
+ 			fullAccess: "サンドボックスなしでコマンドと編集を実行します。"
+ 		},
++		permissionHintsOmp: {
++			supervised: "すべてのコマンドとファイル変更の前に確認します。",
++			acceptEdits: "すべてのコマンドとファイル変更の前に確認します。",
++			auto: "すべてのコマンドとファイル変更の前に確認します。",
++			fullAccess: "OMP のすべての要求を確認なしで承認します。"
++		},
+ 		errorEyebrow: "エラー",
+ 		statusLoading: "エージェントを確認中",
+ 		disabled: "エージェントパネルは open-slide.config.ts で無効化されています。",
+@@ -2097,7 +2115,7 @@ const ja = {
+ 		cliFoundNoVersion: "CLI を検出",
+ 		cliMissing: "PATH に CLI が見つかりません",
+ 		cliHint: "{name} CLI をインストールして一度ログインしてください。パネルはそのログインを再利用します。",
+-		needCliTitle: "先に Claude Code か Codex をインストールしてください",
++		needCliTitle: "先にコーディングエージェントをインストールしてください",
+ 		needCliDescription: "パネルはこのマシンのコーディングエージェント CLI を操作しますが、PATH に見つかりませんでした。どちらかをインストールしてターミナルで一度ログインし、もう一度確認してください。",
+ 		checkAgain: "もう一度確認",
+ 		retry: "再試行",
+@@ -2798,6 +2816,12 @@ const zhCN = {
+ 			auto: "在工作区沙箱内编辑和执行命令。",
+ 			fullAccess: "不受沙箱限制地执行命令和编辑。"
+ 		},
++		permissionHintsOmp: {
++			supervised: "每次执行命令或修改文件前都会询问。",
++			acceptEdits: "每次执行命令或修改文件前都会询问。",
++			auto: "每次执行命令或修改文件前都会询问。",
++			fullAccess: "不经询问批准 OMP 的所有请求。"
++		},
+ 		errorEyebrow: "错误",
+ 		statusLoading: "正在检查 agent",
+ 		disabled: "agent 面板已在 open-slide.config.ts 中禁用。",
+@@ -2811,7 +2835,7 @@ const zhCN = {
+ 		cliFoundNoVersion: "已找到 CLI",
+ 		cliMissing: "PATH 中找不到 CLI",
+ 		cliHint: "请安装 {name} CLI 并登录一次；面板会复用它的登录状态。",
+-		needCliTitle: "请先安装 Claude Code 或 Codex",
++		needCliTitle: "请先安装 coding agent",
+ 		needCliDescription: "面板会驱动这台电脑上的 coding agent CLI，但 PATH 中找不到任何一个。请先安装其中一个并在终端登录一次，再重新检查。",
+ 		checkAgain: "重新检查",
+ 		retry: "重试",
+@@ -3512,6 +3536,12 @@ const zhTW = {
+ 			auto: "在工作區沙盒內編輯和執行指令。",
+ 			fullAccess: "不受沙盒限制地執行指令和編輯。"
+ 		},
++		permissionHintsOmp: {
++			supervised: "每次執行指令或修改檔案前都會詢問。",
++			acceptEdits: "每次執行指令或修改檔案前都會詢問。",
++			auto: "每次執行指令或修改檔案前都會詢問。",
++			fullAccess: "不經詢問核准 OMP 的所有請求。"
++		},
+ 		errorEyebrow: "錯誤",
+ 		statusLoading: "正在檢查 agent",
+ 		disabled: "agent 面板已在 open-slide.config.ts 中停用。",
+@@ -3525,7 +3555,7 @@ const zhTW = {
+ 		cliFoundNoVersion: "已找到 CLI",
+ 		cliMissing: "PATH 中找不到 CLI",
+ 		cliHint: "請安裝 {name} CLI 並登入一次；面板會沿用它的登入狀態。",
+-		needCliTitle: "請先安裝 Claude Code 或 Codex",
++		needCliTitle: "請先安裝 coding agent",
+ 		needCliDescription: "面板會操作這台電腦上的 coding agent CLI，但 PATH 中找不到任何一個。請先安裝其中一個並在終端機登入一次，再重新檢查。",
+ 		checkAgain: "重新檢查",
+ 		retry: "重試",
 diff --git a/src/agent/provider.ts b/src/agent/provider.ts
-index 1536352376f6efc4bd42147b870b9b84292a225e..0c901217bed37dc14373be443999440b3650747a 100644
+index d7cbf33..61e6b63 100644
 --- a/src/agent/provider.ts
 +++ b/src/agent/provider.ts
-@@ -23,6 +23,8 @@ export type ProviderRunOptions = {
+@@ -29,6 +29,8 @@ export type ProviderRunOptions = {
    // Directories the agent may write to without asking: the deck and asset
    // folders. Edits anywhere else (configs, package.json) need approval.
    writableRoots: string[];
@@ -906,8 +1101,8 @@ index 1536352376f6efc4bd42147b870b9b84292a225e..0c901217bed37dc14373be443999440b
    prompt: string;
    systemPromptAppend: string;
    resume: string | null;
-@@ -31,8 +33,8 @@ export type ProviderRunOptions = {
-   effort: AgentEffort | null;
+@@ -38,8 +40,8 @@ export type ProviderRunOptions = {
+   permissionMode: AgentPermissionMode;
    signal: AbortSignal;
    emit: (event: ProviderEvent) => void;
 -  askUser: (questions: AgentQuestion[]) => Promise<Record<string, string> | null>;
@@ -918,7 +1113,7 @@ index 1536352376f6efc4bd42147b870b9b84292a225e..0c901217bed37dc14373be443999440b
  
  export interface AgentProvider {
 diff --git a/src/agent/types.ts b/src/agent/types.ts
-index 0e35827484ef477b80ace13b81132973cabbea16..7968cb0f9b8aa76c6ec71dc9b5dbdc524f0262fb 100644
+index 4f418fa..87ebbdf 100644
 --- a/src/agent/types.ts
 +++ b/src/agent/types.ts
 @@ -1,4 +1,4 @@
@@ -927,7 +1122,7 @@ index 0e35827484ef477b80ace13b81132973cabbea16..7968cb0f9b8aa76c6ec71dc9b5dbdc52
  
  export type AgentProviderId = (typeof AGENT_PROVIDER_IDS)[number];
  
-@@ -111,6 +111,7 @@ export type AgentSessionSummary = {
+@@ -119,6 +119,7 @@ export type AgentSessionSummary = {
  export type AgentSession = AgentSessionSummary & {
    providerSessionId: string | null;
    providerCheckpoint?: string | null;
@@ -935,7 +1130,7 @@ index 0e35827484ef477b80ace13b81132973cabbea16..7968cb0f9b8aa76c6ec71dc9b5dbdc52
    // Set once the oldest items were dropped to stay under the item cap.
    trimmed?: boolean;
    items: AgentItem[];
-@@ -143,6 +144,7 @@ export function sessionSummary(session: AgentSession): AgentSessionSummary {
+@@ -158,6 +159,7 @@ export function sessionSummary(session: AgentSession): AgentSessionSummary {
    const {
      providerSessionId: _p,
      providerCheckpoint: _c,
@@ -944,15 +1139,15 @@ index 0e35827484ef477b80ace13b81132973cabbea16..7968cb0f9b8aa76c6ec71dc9b5dbdc52
      items: _i,
      ...summary
 diff --git a/src/app/components/agent/agent-panel.tsx b/src/app/components/agent/agent-panel.tsx
-index aa1436662fbc253b7d2033a16cb15ffecd669990..cd3c91b0af5b846e2670da15b846a23e90fc9b95 100644
+index 433e2c3..2b511bd 100644
 --- a/src/app/components/agent/agent-panel.tsx
 +++ b/src/app/components/agent/agent-panel.tsx
 @@ -1,3 +1,4 @@
 +import runtimeConfig from 'virtual:open-slide/config';
  import {
-   Check,
-   ChevronDown,
-@@ -102,7 +103,10 @@ export function AgentPanel({
+   ChevronLeft,
+   History,
+@@ -96,7 +97,10 @@ export function AgentPanel({
      async (fresh: boolean) => {
        const current = activeId ? sessions.find((s) => s.id === activeId) : null;
        if (!provider) throw new Error('no agent connected');
@@ -964,25 +1159,7 @@ index aa1436662fbc253b7d2033a16cb15ffecd669990..cd3c91b0af5b846e2670da15b846a23e
          return current.id;
        }
        const created = await createSession(provider.id, contextRef.current.slideId ?? null);
-@@ -435,7 +439,7 @@ function ModelMenu({
-         {shown && !shown.ready ? (
-           <div className="flex flex-col items-start gap-2 px-2 py-2.5">
-             <p className="text-[12px] leading-relaxed text-muted-foreground">
--              {shown.cliFound
-+              {shown.cliFound && shown.id !== 'omp'
-                 ? format(t.agent.connectInstallHint, {
-                     pkg: shown.sdkPackage,
-                     pm: status?.packageManager ?? 'npm',
-@@ -454,7 +458,7 @@ function ModelMenu({
-             </Button>
-           </div>
-         ) : shown ? (
--          <div className="flex flex-col gap-px">
-+          <div className="flex max-h-72 flex-col gap-px overflow-y-auto">
-             {shown.models.map((m) => {
-               const checked = m.id === selectedModel?.id;
-               return (
-@@ -607,18 +611,25 @@ function EmptyState({
+@@ -412,18 +416,25 @@ function EmptyState({
              onClick={onEdit}
            />
          )}
@@ -1015,7 +1192,7 @@ index aa1436662fbc253b7d2033a16cb15ffecd669990..cd3c91b0af5b846e2670da15b846a23e
      </div>
    );
 diff --git a/src/app/components/agent/connect-view.tsx b/src/app/components/agent/connect-view.tsx
-index 41611906aaa52a0b2f1938b97fc47e85a33c7cd9..ea1e86a4b2fda3b94765748b55930bb2bfe6dc0b 100644
+index 4161190..ea1e86a 100644
 --- a/src/app/components/agent/connect-view.tsx
 +++ b/src/app/components/agent/connect-view.tsx
 @@ -16,10 +16,11 @@ import { ProviderLogo } from './provider-logo';
@@ -1042,8 +1219,66 @@ index 41611906aaa52a0b2f1938b97fc47e85a33c7cd9..ea1e86a4b2fda3b94765748b55930bb2
              : format(t.agent.connectInstallHint, { pkg: provider.sdkPackage, pm: packageManager })}
          </p>
        )}
+diff --git a/src/app/components/agent/model-menu.tsx b/src/app/components/agent/model-menu.tsx
+index 2b1b69e..52e62df 100644
+--- a/src/app/components/agent/model-menu.tsx
++++ b/src/app/components/agent/model-menu.tsx
+@@ -94,7 +94,7 @@ export function ModelMenu({
+         {shown && !shown.ready ? (
+           <div className="flex flex-col items-start gap-2 px-2 py-2.5">
+             <p className="text-[12px] leading-relaxed text-muted-foreground">
+-              {shown.cliFound
++              {shown.cliFound && shown.id !== 'omp'
+                 ? format(t.agent.connectInstallHint, {
+                     pkg: shown.sdkPackage,
+                     pm: status?.packageManager ?? 'npm',
+@@ -113,7 +113,7 @@ export function ModelMenu({
+             </Button>
+           </div>
+         ) : shown ? (
+-          <div className="flex flex-col gap-px">
++          <div className="flex max-h-72 flex-col gap-px overflow-y-auto">
+             {shown.models.map((m) => {
+               const checked = m.id === selectedModel?.id;
+               return (
+diff --git a/src/app/components/agent/permission-menu.tsx b/src/app/components/agent/permission-menu.tsx
+index 2892430..3df8ed5 100644
+--- a/src/app/components/agent/permission-menu.tsx
++++ b/src/app/components/agent/permission-menu.tsx
+@@ -32,15 +32,19 @@ export function PermissionMenu({
+ }) {
+   const t = useLocale();
+   const Icon = MODE_ICONS[mode];
+-  const hint = (m: AgentPermissionMode) =>
+-    providerId === 'codex' ? t.agent.permissionHintsCodex[m] : t.agent.permissionHints[m];
++  const hints =
++    providerId === 'codex'
++      ? t.agent.permissionHintsCodex
++      : providerId === 'omp'
++        ? t.agent.permissionHintsOmp
++        : t.agent.permissionHints;
+ 
+   return (
+     <DropdownMenu>
+       <DropdownMenuTrigger
+         type="button"
+         aria-label={`${t.agent.permissionMode}: ${t.agent.permissionModes[mode]}`}
+-        title={hint(mode)}
++        title={hints[mode]}
+         data-permission-mode={mode}
+         className={cn(
+           'flex h-7 min-w-0 shrink items-center gap-1 rounded-[6px] px-1.5 text-[12px] text-muted-foreground outline-none transition-colors duration-100 hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/30 aria-expanded:bg-muted aria-expanded:text-foreground',
+@@ -67,7 +71,7 @@ export function PermissionMenu({
+                 key={m}
+                 value={m}
+                 closeOnClick
+-                title={hint(m)}
++                title={hints[m]}
+                 className={cn(
+                   'flex h-8 cursor-default items-center gap-2.5 rounded-[5px] px-2 text-[12.5px] outline-none select-none focus:bg-foreground/[0.07] dark:focus:bg-foreground/10',
+                   danger && 'text-destructive',
 diff --git a/src/app/components/agent/provider-logo.tsx b/src/app/components/agent/provider-logo.tsx
-index a96b221f35a25702ac2c4a04c7443f3c728de824..9e3a5140908631a88389ddfab98be0f54f1b29cd 100644
+index a96b221..9e3a514 100644
 --- a/src/app/components/agent/provider-logo.tsx
 +++ b/src/app/components/agent/provider-logo.tsx
 @@ -30,5 +30,12 @@ export function ProviderLogo({
@@ -1060,10 +1295,10 @@ index a96b221f35a25702ac2c4a04c7443f3c728de824..9e3a5140908631a88389ddfab98be0f5
    return provider === 'claude' ? <ClaudeLogo {...props} /> : <OpenAILogo {...props} />;
  }
 diff --git a/src/app/components/agent/transcript.tsx b/src/app/components/agent/transcript.tsx
-index 5e7ef98b102d541f21b2e2acf20f1446b0bfe3d2..52ec33f38c1e0c05eb617dcfafbd351821478e53 100644
+index d70d5df..0dcf7d1 100644
 --- a/src/app/components/agent/transcript.tsx
 +++ b/src/app/components/agent/transcript.tsx
-@@ -463,7 +463,7 @@ function PermissionItem({
+@@ -455,7 +455,7 @@ function PermissionItem({
        <p className="text-[11.5px] text-muted-foreground">{t.agent.permissionTitle}</p>
        <p className="mt-0.5 text-[12.5px] font-medium leading-snug">{item.title}</p>
        {item.detail && (
@@ -1072,14 +1307,11 @@ index 5e7ef98b102d541f21b2e2acf20f1446b0bfe3d2..52ec33f38c1e0c05eb617dcfafbd3518
            {item.detail}
          </pre>
        )}
-diff --git a/src/app/components/note-markdown.test.tsx b/src/app/components/note-markdown.test.tsx
-deleted file mode 100644
-index 98c793d2c42222775d0f0f2f89fa49a7548bc12e..0000000000000000000000000000000000000000
 diff --git a/src/app/components/player.tsx b/src/app/components/player.tsx
-index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde93486ae5b269 100644
+index b405311..3b5418a 100644
 --- a/src/app/components/player.tsx
 +++ b/src/app/components/player.tsx
-@@ -19,6 +19,7 @@ import { PresentProgressBar } from './present/progress-bar';
+@@ -26,6 +26,7 @@ import { PresentProgressBar } from './present/progress-bar';
  import { useIdle } from './present/use-idle';
  import { usePointerNearBottom } from './present/use-pointer-near-bottom';
  import {
@@ -1087,7 +1319,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
    type PresenterCommand,
    type PresenterState,
    usePresenterChannel,
-@@ -42,6 +43,8 @@ type Props = {
+@@ -49,6 +50,8 @@ type Props = {
    controls?: boolean;
    slideId?: string;
    onSwitchSlide?: (slideId: string) => void;
@@ -1096,16 +1328,16 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
    /**
     * When true, the Player enters the browser Fullscreen API on mount.
     * When false, it renders as a window-sized overlay (viewport-filling)
-@@ -61,6 +64,8 @@ export function Player({
+@@ -70,6 +73,8 @@ export function Player({
    controls = false,
    slideId,
    onSwitchSlide,
 +  switchError,
 +  onSwitchError,
    fullscreen = true,
+   curtain = false,
  }: Props) {
-   const isMobile = useIsMobile();
-@@ -231,6 +236,7 @@ export function Player({
+@@ -308,6 +313,7 @@ export function Player({
    // hydrate immediately.
    const presenterState = useMemo<PresenterState>(
      () => ({
@@ -1113,7 +1345,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
        index,
        pageCount: pages.length,
        blackout,
-@@ -238,7 +244,7 @@ export function Player({
+@@ -315,7 +321,7 @@ export function Player({
        stepIndex: stepAggregate.revealed,
        stepCount: stepAggregate.stepCount,
      }),
@@ -1122,7 +1354,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
    );
    const presenterStateRef = useRef(presenterState);
    presenterStateRef.current = presenterState;
-@@ -254,13 +260,16 @@ export function Player({
+@@ -331,13 +337,16 @@ export function Player({
        } else if (msg.type === 'request-state') {
          send({ type: 'state', state: presenterStateRef.current });
        } else if (msg.type === 'switch-slide') {
@@ -1141,7 +1373,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
      if (!controls) return;
      handlePresenterCommand(msg, (m) => channel.send(m));
    });
-@@ -270,6 +279,19 @@ export function Player({
+@@ -347,6 +356,19 @@ export function Player({
      channel.send({ type: 'state', state: presenterState });
    }, [controls, channel, presenterState]);
  
@@ -1161,7 +1393,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
    useEffect(() => {
      const onKey = (e: KeyboardEvent) => {
        if (isTypingTarget(e.target)) return;
-@@ -463,9 +485,3 @@ export function Player({
+@@ -545,9 +567,3 @@ export function Player({
      </div>
    );
  }
@@ -1172,7 +1404,7 @@ index 94bb645a1b487d19ac031c01b2075a4b26748ae0..b9ad101a457f3f19b1b7d1050fde9348
 -  window.open(url, `open-slide-presenter-${slideId}`, 'popup,width=1280,height=800');
 -}
 diff --git a/src/app/components/present/use-presenter-channel.ts b/src/app/components/present/use-presenter-channel.ts
-index 2541a74d61fcf688742433c55a6ee2048598523a..264a0a175b04b7113e309e626f4898238ee55055 100644
+index 2541a74..264a0a1 100644
 --- a/src/app/components/present/use-presenter-channel.ts
 +++ b/src/app/components/present/use-presenter-channel.ts
 @@ -1,6 +1,7 @@
@@ -1387,18 +1619,18 @@ index 2541a74d61fcf688742433c55a6ee2048598523a..264a0a175b04b7113e309e626f489823
 +  return useMemo(() => ({ send, available }), [send, available]);
  }
 diff --git a/src/app/components/slide-preload-layer.tsx b/src/app/components/slide-preload-layer.tsx
-index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee0c146b30 100644
+index 49f81b3..ac5525d 100644
 --- a/src/app/components/slide-preload-layer.tsx
 +++ b/src/app/components/slide-preload-layer.tsx
-@@ -5,6 +5,7 @@ import { CANVAS_HEIGHT, CANVAS_WIDTH, type Page } from '../lib/sdk';
- import { type StepController, StepHost } from '../lib/step-context';
+@@ -6,6 +6,7 @@ import { type StepController, StepHost } from '../lib/step-context';
+ import { SafePage } from './slide-error';
  
  const PAGES_PER_FRAME = 2;
 +const WARMUP_FRAME_TIMEOUT_MS = 100;
  const SETTLE_TIMEOUT_MS = 15_000;
  
  type Props = {
-@@ -28,8 +29,28 @@ export function markDeckWarmed(slideId: string): void {
+@@ -29,8 +30,28 @@ export function markDeckWarmed(slideId: string): void {
    warmedDecks.add(slideId);
  }
  
@@ -1428,7 +1660,7 @@ index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee
  }
  
  function waitForImages(root: HTMLElement): Promise<unknown> {
-@@ -104,10 +125,9 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
+@@ -105,10 +126,9 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
  
    useEffect(() => {
      if (done || mountedCount >= order.length) return;
@@ -1440,7 +1672,7 @@ index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee
    }, [done, mountedCount, order.length]);
  
    useEffect(() => {
-@@ -119,6 +139,8 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
+@@ -120,6 +140,8 @@ export function SlidePreloadLayer({ pages, index, design, includeCurrent = false
        await nextFrame();
        await nextFrame();
        const root = rootRef.current;
@@ -1449,14 +1681,11 @@ index 1c3263f6e519c9dd413b153725f9ce036214c450..9f89d733a43c1f011b79e40f189596ee
        await Promise.all([
          'fonts' in document ? document.fonts.ready : Promise.resolve(),
          root ? waitForImages(root) : Promise.resolve(),
-diff --git a/src/app/components/thumbnail-rail-scroll.test.ts b/src/app/components/thumbnail-rail-scroll.test.ts
-deleted file mode 100644
-index 6e43f8ef8033f13d7746a31681433de712f821c1..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/agent/use-agent.ts b/src/app/lib/agent/use-agent.ts
-index 15fd96205766baede4ecf839495cee5998a1b4ed..b4e412bdfa4083651c8d201be106356ea209d9d5 100644
+index 13d352d..6ca0aaf 100644
 --- a/src/app/lib/agent/use-agent.ts
 +++ b/src/app/lib/agent/use-agent.ts
-@@ -372,7 +372,7 @@ export function autoConnect(): Promise<void> {
+@@ -433,7 +433,7 @@ export function autoConnect(): Promise<void> {
    const status = state.status;
    if (!status?.enabled) return Promise.resolve();
    const pending = status.providers.filter(
@@ -1465,14 +1694,11 @@ index 15fd96205766baede4ecf839495cee5998a1b4ed..b4e412bdfa4083651c8d201be106356e
    );
    if (pending.length === 0) return Promise.resolve();
    autoConnecting = (async () => {
-diff --git a/src/app/lib/asset-filter.test.ts b/src/app/lib/asset-filter.test.ts
-deleted file mode 100644
-index c186dd2f2bd0658f14f0d2b8bf255edc1069ae7a..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/export-pdf.ts b/src/app/lib/export-pdf.ts
-index 7ce2b2b1f3e66db03f9ff442b4bc10e5cc10c576..da2a62ec6306ce827b428f23e6c3d7ca28e7e822 100644
+index 85e3f71..b872d5c 100644
 --- a/src/app/lib/export-pdf.ts
 +++ b/src/app/lib/export-pdf.ts
-@@ -191,14 +191,18 @@ export async function exportSlideAsPdf(
+@@ -199,14 +199,18 @@ export async function exportSlideAsPdf(
    }
  }
  
@@ -1494,7 +1720,7 @@ index 7ce2b2b1f3e66db03f9ff442b4bc10e5cc10c576..da2a62ec6306ce827b428f23e6c3d7ca
      const result = removeGradientBackgroundLayers(bg);
      const size = styles.backgroundSize;
 diff --git a/src/app/lib/folders.ts b/src/app/lib/folders.ts
-index 32d34ef9b83e5c5f45b29bdfdbe43f42ec0b3a18..3f32741b8aaa71621a24618a853bc95b5e57ed30 100644
+index 32d34ef..3f32741 100644
 --- a/src/app/lib/folders.ts
 +++ b/src/app/lib/folders.ts
 @@ -1,8 +1,10 @@
@@ -1540,17 +1766,8 @@ index 32d34ef9b83e5c5f45b29bdfdbe43f42ec0b3a18..3f32741b8aaa71621a24618a853bc95b
        await refresh();
      },
      [refresh],
-diff --git a/src/app/lib/inspector/fiber.test.ts b/src/app/lib/inspector/fiber.test.ts
-deleted file mode 100644
-index 11c2e356bd93e70fa08b14cd825c9b2b6841c6dd..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/inspector/geometry.test.ts b/src/app/lib/inspector/geometry.test.ts
-deleted file mode 100644
-index c74721b07b6c646efc5790db2b7e648dfe7aad2d..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/inspector/text-edit-timeline.test.ts b/src/app/lib/inspector/text-edit-timeline.test.ts
-deleted file mode 100644
-index f20376c35cbba00d0f85d2d7e6aa0d6d4194cd5a..0000000000000000000000000000000000000000
 diff --git a/src/app/lib/inspector/use-comments.ts b/src/app/lib/inspector/use-comments.ts
-index 4bff779f8de47bc7bb12d93d839efe8f660bd5af..21648234485ebed6010def5ae7fb3317bd4566ab 100644
+index 4bff779..2164823 100644
 --- a/src/app/lib/inspector/use-comments.ts
 +++ b/src/app/lib/inspector/use-comments.ts
 @@ -1,4 +1,5 @@
@@ -1577,75 +1794,71 @@ index 4bff779f8de47bc7bb12d93d839efe8f660bd5af..21648234485ebed6010def5ae7fb3317
  
    return { comments, error, add, update, remove };
  }
-diff --git a/src/app/lib/note-markdown.test.ts b/src/app/lib/note-markdown.test.ts
-deleted file mode 100644
-index 35348928afe5376cc0db281cb7f1f154150c4c53..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/pptx/css.test.ts b/src/app/lib/pptx/css.test.ts
-deleted file mode 100644
-index bc79a848b289863b0a97a00ba084a67e30a888f9..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/pptx/ooxml.test.ts b/src/app/lib/pptx/ooxml.test.ts
-deleted file mode 100644
-index 48eaa4fa98959bf92e55582d687fc3c784003627..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/pptx/text-lines.test.ts b/src/app/lib/pptx/text-lines.test.ts
-deleted file mode 100644
-index 36b131f0fd5f90db78e13acc0d42675a7e56172f..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/print-ready.test.ts b/src/app/lib/print-ready.test.ts
-deleted file mode 100644
-index 19f260b674f084c3be88979ef69ab9e3f0efafac..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/sdk.test.ts b/src/app/lib/sdk.test.ts
-deleted file mode 100644
-index 7149f5f893603c12a154c2abdc759d3dc729fd0b..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/transition.test.ts b/src/app/lib/transition.test.ts
-deleted file mode 100644
-index 4d4048344146126bb6b6578c19c0d35a8fea1165..0000000000000000000000000000000000000000
-diff --git a/src/app/lib/use-document-title.test.ts b/src/app/lib/use-document-title.test.ts
-deleted file mode 100644
-index 49eee24e7ae83c9021b8876819decda234d34e28..0000000000000000000000000000000000000000
+diff --git a/src/app/lib/slides.ts b/src/app/lib/slides.ts
+index ebb953b..b08b3d4 100644
+--- a/src/app/lib/slides.ts
++++ b/src/app/lib/slides.ts
+@@ -6,6 +6,7 @@ import {
+ } from 'virtual:open-slide/slides';
+ import type { SlideModule } from './sdk';
+ 
++export { slideSourceDirs } from 'virtual:open-slide/slides';
+ export const slideIds: string[] = ids;
+ export const slideThemes: Record<string, string> = themes;
+ export const slideCreatedAt: Record<string, number> = createdAt;
 diff --git a/src/app/lib/use-slide-module.ts b/src/app/lib/use-slide-module.ts
-index c2c43c79711105f438da4daa18ddf1cea97e9fff..073f37945099dc075b53ddb5d89fec5512c2ceec 100644
+index 7432448..b7dd48a 100644
 --- a/src/app/lib/use-slide-module.ts
 +++ b/src/app/lib/use-slide-module.ts
-@@ -3,8 +3,8 @@ import type { SlideModule } from './sdk';
- import { loadSlide, slideChangeIncludes } from './slides';
+@@ -2,11 +2,13 @@ import config from 'virtual:open-slide/config';
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import type { SlideModule } from './sdk';
+ import { describeLoadError, type SlideErrorInfo } from './slide-errors';
+-import { loadSlide, slideChangeIncludes } from './slides';
++import { loadSlide, slideChangeIncludes, slideSourceDirs } from './slides';
  
  export function useSlideModule(slideId: string) {
 -  const [slide, setSlide] = useState<SlideModule | null>(null);
--  const [error, setError] = useState<string | null>(null);
+-  const [error, setError] = useState<SlideErrorInfo | null>(null);
++  // Tagged with the deck they belong to: right after a route change the
++  // previous deck's module and error are still in state under the new slideId.
 +  const [slide, setSlide] = useState<{ id: string; module: SlideModule } | null>(null);
-+  const [error, setError] = useState<{ id: string; message: string } | null>(null);
++  const [error, setError] = useState<{ id: string; info: SlideErrorInfo } | null>(null);
    const loadSeqRef = useRef(0);
  
    const reload = useCallback(
-@@ -14,10 +14,12 @@ export function useSlideModule(slideId: string) {
-       setError(null);
+@@ -22,16 +24,16 @@ export function useSlideModule(slideId: string) {
        loadSlide(slideId)
          .then((mod) => {
--          if (seq === loadSeqRef.current) setSlide(mod);
-+          if (seq === loadSeqRef.current) setSlide({ id: slideId, module: mod });
+           if (seq !== loadSeqRef.current) return;
+-          setSlide(mod);
++          setSlide({ id: slideId, module: mod });
+           setError(null);
          })
-         .catch((e) => {
--          if (seq === loadSeqRef.current) setError(String(e?.message ?? e));
-+          if (seq === loadSeqRef.current) {
-+            setError({ id: slideId, message: String(e?.message ?? e) });
-+          }
+         .catch(async (e) => {
+           const info = await describeLoadError(
+             e,
+             startedAt,
+-            `${config.slidesDir ?? 'slides'}/${slideId}`,
++            slideSourceDirs?.get(slideId) ?? `${config.slidesDir ?? 'slides'}/${slideId}`,
+           );
+-          if (seq === loadSeqRef.current) setError(info);
++          if (seq === loadSeqRef.current) setError({ id: slideId, info });
          });
      },
      [slideId],
-@@ -44,5 +46,8 @@ export function useSlideModule(slideId: string) {
+@@ -58,5 +60,8 @@ export function useSlideModule(slideId: string) {
      };
    }, [slideId, reload]);
  
 -  return { slide, error };
 +  return {
 +    slide: slide?.id === slideId ? slide.module : null,
-+    error: error?.id === slideId ? error.message : null,
++    error: error?.id === slideId ? error.info : null,
 +  };
  }
-diff --git a/src/app/lib/utils.test.ts b/src/app/lib/utils.test.ts
-deleted file mode 100644
-index b65b8750ca8e4c3dd018100de6f3f4da4e02f1ce..0000000000000000000000000000000000000000
 diff --git a/src/app/routes/home-shell.tsx b/src/app/routes/home-shell.tsx
-index 270344a427df83f27995e0fe67b48654c87a38a6..d8cd614d9ce9a0bf9b93ea85260e7be7bf7704fe 100644
+index 270344a..d8cd614 100644
 --- a/src/app/routes/home-shell.tsx
 +++ b/src/app/routes/home-shell.tsx
 @@ -36,7 +36,7 @@ export type HomeOutletContext = {
@@ -1658,7 +1871,7 @@ index 270344a427df83f27995e0fe67b48654c87a38a6..d8cd614d9ce9a0bf9b93ea85260e7be7
  
  function pathToSelectedId(pathname: string, search: URLSearchParams): string {
 diff --git a/src/app/routes/home.tsx b/src/app/routes/home.tsx
-index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2f4477c28 100644
+index a49ced0..844d824 100644
 --- a/src/app/routes/home.tsx
 +++ b/src/app/routes/home.tsx
 @@ -1,3 +1,4 @@
@@ -1666,15 +1879,15 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
  import {
    ArrowDownAZ,
    ChevronDown,
-@@ -39,6 +40,7 @@ import { FolderIconChip, SLIDE_DND_MIME, SystemViewIcon } from '../components/si
- import { ALL_SLIDES_ID, DRAFT_ID } from '../components/sidebar/sidebar';
+@@ -40,6 +41,7 @@ import { ALL_SLIDES_ID, DRAFT_ID } from '../components/sidebar/sidebar';
  import { SlideCanvas } from '../components/slide-canvas';
+ import { SafePage } from '../components/slide-error';
  import { SlidePageProvider } from '../lib/page-context';
 +import type { SlideRemovalMode } from '../lib/folders';
  import type { Folder, SlideModule } from '../lib/sdk';
  import { loadSlide, slideCreatedAt, slideIds } from '../lib/slides';
  import type { HomeOutletContext } from './home-shell';
-@@ -235,7 +237,7 @@ export function Home() {
+@@ -236,7 +238,7 @@ export function Home() {
                    }
                  }}
                  onMove={(folderId) => assign(id, folderId)}
@@ -1683,16 +1896,16 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
                  onTitleResolved={reportTitle}
                />
              </li>
-@@ -326,7 +328,7 @@ function SortControl({ value, onChange }: { value: SortKey; onChange: (next: Sor
+@@ -329,7 +331,7 @@ function SortControl({ value, onChange }: { value: SortKey; onChange: (next: Sor
  function useCreateDeckWithAgent() {
-   const { provider } = useAgentStatus();
+   const { enabled, provider } = useAgentStatus();
    const start = useCreateDeck();
--  if (!provider) return null;
-+  if (!provider || runtimeConfig.sourceAware) return null;
+-  if (!enabled) return null;
++  if (!enabled || runtimeConfig.sourceAware) return null;
    return { provider, start };
  }
  
-@@ -493,7 +495,7 @@ function SlideCard({
+@@ -502,7 +504,7 @@ function SlideCard({
    onRename: (name: string) => Promise<void> | void;
    onDuplicate: () => Promise<void> | void;
    onMove: (folderId: string | null) => Promise<void> | void;
@@ -1701,7 +1914,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
    onTitleResolved?: (id: string, title: string) => void;
  }) {
    const [slide, setSlide] = useState<SlideModule | null>(null);
-@@ -598,7 +600,7 @@ function SlideCard({
+@@ -607,7 +609,7 @@ function SlideCard({
                  </DropdownMenuItem>
                  <DropdownMenuItem onClick={() => onDuplicate()}>
                    <Copy />
@@ -1710,7 +1923,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
                  </DropdownMenuItem>
                  <DropdownMenuItem onClick={() => setDialog('move')}>
                    <FolderInput />
-@@ -606,7 +608,7 @@ function SlideCard({
+@@ -615,7 +617,7 @@ function SlideCard({
                  </DropdownMenuItem>
                  <DropdownMenuItem variant="destructive" onClick={() => setDialog('delete')}>
                    <Trash2 />
@@ -1719,7 +1932,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
                  </DropdownMenuItem>
                </DropdownMenuContent>
              </DropdownMenu>
-@@ -638,8 +640,8 @@ function SlideCard({
+@@ -647,8 +649,8 @@ function SlideCard({
          open={dialog === 'delete'}
          slideName={displayTitle}
          onOpenChange={(v) => setDialog(v ? 'delete' : null)}
@@ -1730,7 +1943,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
            setDialog(null);
          }}
        />
-@@ -847,19 +849,25 @@ function DeleteDialog({
+@@ -856,19 +858,25 @@ function DeleteDialog({
    open: boolean;
    slideName: string;
    onOpenChange: (open: boolean) => void;
@@ -1760,7 +1973,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
      } finally {
        setSubmitting(false);
      }
-@@ -869,21 +877,28 @@ function DeleteDialog({
+@@ -878,21 +886,28 @@ function DeleteDialog({
      <Dialog open={open} onOpenChange={onOpenChange}>
        <DialogContent>
          <DialogHeader>
@@ -1798,7 +2011,7 @@ index 6e46a5fb6768fe59f4dd83e7395ea0978acb2323..0e57cfd357101ac2c7279c781e8226c2
          </DialogFooter>
        </DialogContent>
 diff --git a/src/app/routes/presenter.tsx b/src/app/routes/presenter.tsx
-index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b5374ae5115 100644
+index 33c5466..38145e5 100644
 --- a/src/app/routes/presenter.tsx
 +++ b/src/app/routes/presenter.tsx
 @@ -25,6 +25,7 @@ import { format, useLocale } from '@/lib/use-locale';
@@ -1809,7 +2022,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
    type PresenterState,
    usePresenterChannel,
  } from '../components/present/use-presenter-channel';
-@@ -49,7 +50,11 @@ export function Presenter() {
+@@ -50,7 +51,11 @@ export function Presenter() {
    // until the projection window publishes its actual `startedAt`.
    const [localStart] = useState(() => Date.now());
    const [hasProjection, setHasProjection] = useState(false);
@@ -1822,7 +2035,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
    const t = useLocale();
    const [, setWarmedTick] = useState(0);
    const handleAssetsWarmed = useCallback(() => {
-@@ -57,41 +62,59 @@ export function Presenter() {
+@@ -58,41 +63,59 @@ export function Presenter() {
      setWarmedTick((n) => n + 1);
    }, [slideId]);
  
@@ -1908,7 +2121,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
    );
    const goPrev = useCallback(() => send({ type: 'prev' }), [send]);
    const goNext = useCallback(() => send({ type: 'next' }), [send]);
-@@ -157,12 +180,13 @@ export function Presenter() {
+@@ -152,12 +175,13 @@ export function Presenter() {
  
    const pages = slide.default;
    const total = pages.length;
@@ -1927,7 +2140,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
  
    const stepsRemaining = stepIndex < stepCount;
    const hasNextSlide = index < total - 1;
-@@ -207,8 +231,14 @@ export function Presenter() {
+@@ -202,8 +226,14 @@ export function Presenter() {
          slideId={slideId}
          slideTitle={slide.meta?.title ?? slideId}
          connected={hasProjection}
@@ -1936,13 +2149,13 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
        />
 +      {switchError !== null && (
 +        <div role="alert" className="shrink-0 px-6 py-2 text-[11.5px] text-destructive">
-+          {t.common.failedToLoadSlide}: {switchError}
++          {t.common.loadFailed}: {switchError}
 +        </div>
 +      )}
  
        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 px-6 pb-4 lg:grid-cols-[2fr_1fr]">
          {/* Now-showing */}
-@@ -287,6 +317,7 @@ function PresenterTopBar({
+@@ -282,6 +312,7 @@ function PresenterTopBar({
    slideId,
    slideTitle,
    connected,
@@ -1950,7 +2163,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
    onSwitchDeck,
  }: {
    index: number;
-@@ -295,6 +326,7 @@ function PresenterTopBar({
+@@ -290,6 +321,7 @@ function PresenterTopBar({
    slideId: string;
    slideTitle: string;
    connected: boolean;
@@ -1958,7 +2171,7 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
    onSwitchDeck: (slideId: string) => void;
  }) {
    const t = useLocale();
-@@ -314,6 +346,11 @@ function PresenterTopBar({
+@@ -309,6 +341,11 @@ function PresenterTopBar({
              {t.presenter.notLinked}
            </span>
          )}
@@ -1971,28 +2184,34 @@ index f3b0c7d6c34c91fc04ce4620b8c3d32a61144a9e..000a7528b59ce7cb54f715e73dd38b53
        <div className="flex items-center gap-6">
          <Clock />
 diff --git a/src/app/routes/slide.tsx b/src/app/routes/slide.tsx
-index 60f030653ab78ea43ea874082be474a30edca591..e6cdb716693ec60276a827d2bda2b52aae63a263 100644
+index 42b5bbb..297769d 100644
 --- a/src/app/routes/slide.tsx
 +++ b/src/app/routes/slide.tsx
-@@ -86,7 +86,8 @@ import { SlideCommandMenu } from '../components/command/slide-command-menu';
+@@ -93,13 +93,14 @@ import { SlideCommandMenu } from '../components/command/slide-command-menu';
  import { PdfProgressToast, PptxProgressToast } from '../components/export-progress-toast';
  import { NotesDrawer } from '../components/notes-drawer';
  import { OverviewGrid } from '../components/overview-grid';
 -import { openPresenterWindow, Player } from '../components/player';
 +import { Player } from '../components/player';
+ import {
+   afterPaint,
+   CURTAIN_FADE_MS,
+   PresentCurtain,
+   whenFullscreenSettled,
+ } from '../components/present/curtain';
 +import { openPresenterWindow } from '../components/present/use-presenter-channel';
  import { SlideCanvas } from '../components/slide-canvas';
+ import { SlideErrorBanner, SlideErrorScreen } from '../components/slide-error';
  import { isDeckWarmed, markDeckWarmed, SlidePreloadLayer } from '../components/slide-preload-layer';
- import { SlideTransitionLayer } from '../components/slide-transition-layer';
-@@ -100,6 +101,7 @@ import {
- } from '../lib/export-pptx';
- import { remapNotesSessionCacheAfterReorder } from '../lib/inspector/use-notes';
+@@ -116,6 +117,7 @@ import { changeNotesPages } from '../lib/inspector/use-notes';
  import type { SlideModule } from '../lib/sdk';
+ import { embedCode, embedUrl } from '../lib/share-links';
+ import { getPageError, usePageErrorsVersion } from '../lib/slide-errors';
 +import { slideIds } from '../lib/slides';
  import { usePrefersReducedMotion } from '../lib/use-prefers-reduced-motion';
  import { useSlideModule } from '../lib/use-slide-module';
  
-@@ -190,10 +192,16 @@ export function Slide() {
+@@ -270,10 +272,18 @@ export function Slide() {
  
    const switchPresentedSlide = useCallback(
      (id: string) => {
@@ -2004,34 +2223,41 @@ index 60f030653ab78ea43ea874082be474a30edca591..e6cdb716693ec60276a827d2bda2b52a
 +  const restorePresentedSlide = useCallback(() => {
 +    const previous = lastPresentedRef.current;
 +    if (!previous) return;
-+    navigate(`/s/${encodeURIComponent(previous.slideId)}?p=${previous.index + 1}`, { replace: true });
++    navigate(`/s/${encodeURIComponent(previous.slideId)}?p=${previous.index + 1}`, {
++      replace: true,
++    });
 +  }, [navigate]);
  
-   const goTo = useCallback(
+   const showPage = useCallback(
      (i: number) => {
-@@ -384,7 +392,7 @@ export function Slide() {
+@@ -478,7 +488,11 @@ export function Slide() {
      return () => window.removeEventListener('keydown', onKey);
-   }, [index, goTo, playMode, slideId, overviewOpen, toggleAgent]);
+   }, [index, goTo, playMode, curtain, slideId, overviewOpen, toggleAgent, present]);
  
--  if (error) {
-+  if (error && !(playMode && lastPresentedRef.current && lastPresentedRef.current.slideId !== slideId)) {
+-  if (error && !slide) {
++  // A failed presenter-driven deck switch keeps the Player up on the previous
++  // deck instead of replacing it with the error screen.
++  const keepPresentedOnError =
++    playMode && lastPresentedRef.current && lastPresentedRef.current.slideId !== slideId;
++  if (error && !slide && !keepPresentedOnError) {
      return (
        <div className="mx-auto max-w-3xl px-8 py-16 text-muted-foreground">
          {showSlideBrowser && (
-@@ -413,6 +421,7 @@ export function Slide() {
+@@ -501,6 +515,8 @@ export function Slide() {
        : (lastPresentedRef.current ??
          (slide && pageCount > 0 ? { slideId, slide, pages, index } : null))
      : null;
-+  const switchErrorMessage = error ?? (slide?.default.length === 0 ? t.slide.nothingToShow : null);
++  const switchErrorMessage =
++    error && !slide ? error.message : slide?.default.length === 0 ? t.slide.nothingToShow : null;
  
    if (playMode && presented) {
      return (
-@@ -427,6 +436,12 @@ export function Slide() {
-           controls
+@@ -516,6 +532,12 @@ export function Slide() {
+           curtain={!prefersReducedMotion}
            slideId={presented.slideId}
            onSwitchSlide={switchPresentedSlide}
 +          switchError={
-+            switchErrorMessage
++            switchErrorMessage && presented.slideId !== slideId
 +              ? { type: 'switch-error', slideId, message: switchErrorMessage }
 +              : undefined
 +          }
@@ -2040,10 +2266,18 @@ index 60f030653ab78ea43ea874082be474a30edca591..e6cdb716693ec60276a827d2bda2b52a
          />
          {!presentReady && slide && pageCount > 0 && (
 diff --git a/src/app/virtual.d.ts b/src/app/virtual.d.ts
-index 2ef0115821477afc6d7d8f043f24e983e84dad89..3fad46b6d48b58d72ac25c542fcdda75bbdf1381 100644
+index 604b9ab..b572970 100644
 --- a/src/app/virtual.d.ts
 +++ b/src/app/virtual.d.ts
-@@ -15,6 +15,7 @@ declare module 'virtual:open-slide/config' {
+@@ -3,6 +3,7 @@ declare module 'virtual:open-slide/slides' {
+   export const slideIds: string[];
+   export const slideThemes: Record<string, string>;
+   export const slideCreatedAt: Record<string, number>;
++  export const slideSourceDirs: ReadonlyMap<string, string> | null;
+   export function loadSlide(id: string): Promise<SlideModule>;
+ }
+ 
+@@ -15,6 +16,7 @@ declare module 'virtual:open-slide/config' {
      port?: number;
      locale?: Locale;
      version: string;
@@ -2052,10 +2286,23 @@ index 2ef0115821477afc6d7d8f043f24e983e84dad89..3fad46b6d48b58d72ac25c542fcdda75
        showSlideBrowser: boolean;
        showSlideUi: boolean;
 diff --git a/src/locale/en.ts b/src/locale/en.ts
-index 11a20ea344f82cd477ef21a06192d8a4b773d37c..315e329675465b2da1e8ee7969dacc2728995d70 100644
+index e72b3d1..9089e9e 100644
 --- a/src/locale/en.ts
 +++ b/src/locale/en.ts
-@@ -607,7 +607,7 @@ export const en: Locale = {
+@@ -669,6 +669,12 @@ export const en: Locale = {
+       auto: 'Edits and runs commands inside the workspace sandbox.',
+       fullAccess: 'Runs commands and edits with no sandbox.',
+     },
++    permissionHintsOmp: {
++      supervised: 'Asks before every command and file change.',
++      acceptEdits: 'Asks before every command and file change.',
++      auto: 'Asks before every command and file change.',
++      fullAccess: 'Approves every OMP request without asking.',
++    },
+     errorEyebrow: 'Error',
+     statusLoading: 'Checking agents',
+     disabled: 'The agent panel is disabled in open-slide.config.ts.',
+@@ -683,7 +689,7 @@ export const en: Locale = {
      cliFoundNoVersion: 'CLI found',
      cliMissing: 'CLI not found on PATH',
      cliHint: 'Install the {name} CLI and sign in once; the panel reuses its login.',
@@ -2065,10 +2312,23 @@ index 11a20ea344f82cd477ef21a06192d8a4b773d37c..315e329675465b2da1e8ee7969dacc27
        'The panel drives the coding agent CLI on this machine, and none was found on your PATH. Install one, sign in once in a terminal, then check again.',
      checkAgain: 'Check again',
 diff --git a/src/locale/es.ts b/src/locale/es.ts
-index 5b538e49a41c29e69e355e4ee09693ee30e119f0..be763954b09b800271da3fb9d0fac1350667e7d5 100644
+index 625655b..cfca0cf 100644
 --- a/src/locale/es.ts
 +++ b/src/locale/es.ts
-@@ -616,7 +616,7 @@ export const es: Locale = {
+@@ -680,6 +680,12 @@ export const es: Locale = {
+       auto: 'Edita y ejecuta comandos dentro del sandbox del espacio de trabajo.',
+       fullAccess: 'Ejecuta comandos y ediciones sin sandbox.',
+     },
++    permissionHintsOmp: {
++      supervised: 'Pregunta antes de cada comando y cambio de archivo.',
++      acceptEdits: 'Pregunta antes de cada comando y cambio de archivo.',
++      auto: 'Pregunta antes de cada comando y cambio de archivo.',
++      fullAccess: 'Aprueba todas las solicitudes de OMP sin preguntar.',
++    },
+     errorEyebrow: 'Error',
+     statusLoading: 'Comprobando agentes',
+     disabled: 'El panel del agente está desactivado en open-slide.config.ts.',
+@@ -694,7 +700,7 @@ export const es: Locale = {
      cliFoundNoVersion: 'CLI encontrada',
      cliMissing: 'CLI no encontrada en el PATH',
      cliHint: 'Instala la CLI de {name} e inicia sesión una vez; el panel reutiliza esa sesión.',
@@ -2078,10 +2338,23 @@ index 5b538e49a41c29e69e355e4ee09693ee30e119f0..be763954b09b800271da3fb9d0fac135
        'El panel dirige la CLI del agente de código de esta máquina y no se encontró ninguna en el PATH. Instala una, inicia sesión una vez en una terminal y vuelve a comprobar.',
      checkAgain: 'Volver a comprobar',
 diff --git a/src/locale/ja.ts b/src/locale/ja.ts
-index 78f8dd9543e36dc5e34bcf58df15bd8c86c11835..697195665541215355c295dc9ba27675ff72a438 100644
+index 57c2c89..0ab105e 100644
 --- a/src/locale/ja.ts
 +++ b/src/locale/ja.ts
-@@ -614,7 +614,7 @@ export const ja: Locale = {
+@@ -676,6 +676,12 @@ export const ja: Locale = {
+       auto: 'ワークスペースのサンドボックス内で編集とコマンドを実行します。',
+       fullAccess: 'サンドボックスなしでコマンドと編集を実行します。',
+     },
++    permissionHintsOmp: {
++      supervised: 'すべてのコマンドとファイル変更の前に確認します。',
++      acceptEdits: 'すべてのコマンドとファイル変更の前に確認します。',
++      auto: 'すべてのコマンドとファイル変更の前に確認します。',
++      fullAccess: 'OMP のすべての要求を確認なしで承認します。',
++    },
+     errorEyebrow: 'エラー',
+     statusLoading: 'エージェントを確認中',
+     disabled: 'エージェントパネルは open-slide.config.ts で無効化されています。',
+@@ -691,7 +697,7 @@ export const ja: Locale = {
      cliMissing: 'PATH に CLI が見つかりません',
      cliHint:
        '{name} CLI をインストールして一度ログインしてください。パネルはそのログインを再利用します。',
@@ -2090,11 +2363,36 @@ index 78f8dd9543e36dc5e34bcf58df15bd8c86c11835..697195665541215355c295dc9ba27675
      needCliDescription:
        'パネルはこのマシンのコーディングエージェント CLI を操作しますが、PATH に見つかりませんでした。どちらかをインストールしてターミナルで一度ログインし、もう一度確認してください。',
      checkAgain: 'もう一度確認',
+diff --git a/src/locale/types.ts b/src/locale/types.ts
+index 2a3cba0..da3b86d 100644
+--- a/src/locale/types.ts
++++ b/src/locale/types.ts
+@@ -695,6 +695,7 @@ export type Locale = {
+     permissionModes: Record<AgentPermissionMode, string>;
+     permissionHints: Record<AgentPermissionMode, string>;
+     permissionHintsCodex: Record<AgentPermissionMode, string>;
++    permissionHintsOmp: Record<AgentPermissionMode, string>;
+     /** template: "{seconds}s" */
+     errorEyebrow: string;
+     statusLoading: string;
 diff --git a/src/locale/zh-cn.ts b/src/locale/zh-cn.ts
-index b5629e70f4cfdf98d61e7ca6207e7735ce9bd5ee..feb2a46c7222a65cd3570e9dc22df23482f53e62 100644
+index 33b7e2d..cf6f16f 100644
 --- a/src/locale/zh-cn.ts
 +++ b/src/locale/zh-cn.ts
-@@ -603,7 +603,7 @@ export const zhCN: Locale = {
+@@ -665,6 +665,12 @@ export const zhCN: Locale = {
+       auto: '在工作区沙箱内编辑和执行命令。',
+       fullAccess: '不受沙箱限制地执行命令和编辑。',
+     },
++    permissionHintsOmp: {
++      supervised: '每次执行命令或修改文件前都会询问。',
++      acceptEdits: '每次执行命令或修改文件前都会询问。',
++      auto: '每次执行命令或修改文件前都会询问。',
++      fullAccess: '不经询问批准 OMP 的所有请求。',
++    },
+     errorEyebrow: '错误',
+     statusLoading: '正在检查 agent',
+     disabled: 'agent 面板已在 open-slide.config.ts 中禁用。',
+@@ -679,7 +685,7 @@ export const zhCN: Locale = {
      cliFoundNoVersion: '已找到 CLI',
      cliMissing: 'PATH 中找不到 CLI',
      cliHint: '请安装 {name} CLI 并登录一次；面板会复用它的登录状态。',
@@ -2104,10 +2402,23 @@ index b5629e70f4cfdf98d61e7ca6207e7735ce9bd5ee..feb2a46c7222a65cd3570e9dc22df234
        '面板会驱动这台电脑上的 coding agent CLI，但 PATH 中找不到任何一个。请先安装其中一个并在终端登录一次，再重新检查。',
      checkAgain: '重新检查',
 diff --git a/src/locale/zh-tw.ts b/src/locale/zh-tw.ts
-index 2115d86bdfcb37d79cf003c5eb110ddcef5c4819..380ac8835fe7719978bb643d478317ed6967e200 100644
+index 9298314..8f3fa61 100644
 --- a/src/locale/zh-tw.ts
 +++ b/src/locale/zh-tw.ts
-@@ -603,7 +603,7 @@ export const zhTW: Locale = {
+@@ -665,6 +665,12 @@ export const zhTW: Locale = {
+       auto: '在工作區沙盒內編輯和執行指令。',
+       fullAccess: '不受沙盒限制地執行指令和編輯。',
+     },
++    permissionHintsOmp: {
++      supervised: '每次執行指令或修改檔案前都會詢問。',
++      acceptEdits: '每次執行指令或修改檔案前都會詢問。',
++      auto: '每次執行指令或修改檔案前都會詢問。',
++      fullAccess: '不經詢問核准 OMP 的所有請求。',
++    },
+     errorEyebrow: '錯誤',
+     statusLoading: '正在檢查 agent',
+     disabled: 'agent 面板已在 open-slide.config.ts 中停用。',
+@@ -679,7 +685,7 @@ export const zhTW: Locale = {
      cliFoundNoVersion: '已找到 CLI',
      cliMissing: 'PATH 中找不到 CLI',
      cliHint: '請安裝 {name} CLI 並登入一次；面板會沿用它的登入狀態。',
